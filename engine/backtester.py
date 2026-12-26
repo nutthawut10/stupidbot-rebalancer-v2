@@ -390,6 +390,8 @@ def run_backtest(
     ready for REST API and ECharts rendering.
     """
     df = custom_df.reset_index(drop=True) if custom_df is not None else get_regime_slice(regime)
+    if df.empty:
+        raise ValueError("Market dataset cannot be empty")
     total_hours = len(df)
     cap = config.initial_capital
 

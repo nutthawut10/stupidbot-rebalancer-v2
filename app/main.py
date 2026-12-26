@@ -12,20 +12,23 @@ import asyncio
 import csv
 import io
 import json
+import math
 import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 
-from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.database import (
     BASE_DIR,
     BUNDLE_DIR,
+    ENV_FILE_PATH,
     Database,
     mask_secret,
     read_local_env,
@@ -101,8 +104,9 @@ class BotRuntime:
 
     LIVE_START_BAR: int = 1440
 
-    def __init__(self, db: Database) -> None:
+    def __init__(self, db: Database, env_path: Optional[Path] = None) -> None:
         self.db = db
+        self.env_path: Path = Path(env_path) if env_path is not None else ENV_FILE_PATH
         self.notifier = AsyncNotifier()
         self.config: RebalancerConfig = db.load_config()
         self.tick_index: int = 0
@@ -200,7 +204,7 @@ class BotRuntime:
 
     def _build_notifier_config(self) -> NotifierConfig:
         settings = self.db.load_settings()
-        env = read_local_env()
+        env = read_local_env(self.env_path)
         return NotifierConfig(
             telegram_enabled=bool(settings.get("telegram_enabled", False)),
             telegram_bot_token=env.get("TELEGRAM_BOT_TOKEN", ""),
@@ -213,7 +217,7 @@ class BotRuntime:
 
     def get_exchange_adapter(self):
         settings = self.db.load_settings()
-        env = read_local_env()
+        env = read_local_env(self.env_path)
         mode = settings.get("exchange_mode", "paper")
         dry_run = bool(settings.get("dry_run_lock", True))
         if mode == "bitkub_dry_run":
@@ -451,10 +455,29 @@ class BotRuntime:
                 await asyncio.sleep(1.0)
 
 
-def create_app(db_path: Optional[str | Path] = None) -> FastAPI:
-    """Application factory so tests can spin up isolated SQLite DB instances cleanly."""
+def _sanitize_json_value(val: Any) -> Any:
+    """Recursively sanitize non-finite floats and Exception objects for safe JSON error responses."""
+    if isinstance(val, float):
+        return str(val) if (math.isnan(val) or math.isinf(val)) else val
+    if isinstance(val, BaseException):
+        return str(val)
+    if isinstance(val, bytes):
+        return val.decode("utf-8", errors="replace")
+    if isinstance(val, dict):
+        return {str(k): _sanitize_json_value(v) for k, v in val.items()}
+    if isinstance(val, (list, tuple)):
+        return [_sanitize_json_value(v) for v in val]
+    return val
+
+
+def create_app(
+    db_path: Optional[str | Path] = None,
+    env_path: Optional[str | Path] = None,
+) -> FastAPI:
+    """Application factory so tests can spin up isolated SQLite DB & .env instances cleanly."""
     database = Database(db_path=db_path)
-    runtime = BotRuntime(database)
+    resolved_env_path = Path(env_path) if env_path is not None else ENV_FILE_PATH
+    runtime = BotRuntime(database, env_path=resolved_env_path)
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
@@ -470,6 +493,13 @@ def create_app(db_path: Optional[str | Path] = None) -> FastAPI:
     )
     application.state.db = database
     application.state.runtime = runtime
+
+    @application.exception_handler(RequestValidationError)
+    async def validation_exception_handler(request: Request, exc: RequestValidationError):
+        return JSONResponse(
+            status_code=422,
+            content={"detail": _sanitize_json_value(exc.errors())},
+        )
 
     application.add_middleware(
         CORSMiddleware,
@@ -608,7 +638,7 @@ def create_app(db_path: Optional[str | Path] = None) -> FastAPI:
     async def api_bot_reset(payload: BotResetRequest = BotResetRequest()):
         async with runtime._lock:
             cap = payload.initial_capital or runtime.config.initial_capital
-            runtime.state = runtime._seed_fresh_portfolio(initial_capital=cap, warmup_ticks=48)
+            runtime.state = runtime._seed_fresh_portfolio(initial_capital=cap, warmup_ticks=96)
         status = runtime.build_status_payload()
         await runtime.broadcast({"type": "bot_reset", "status": status})
         return {"ok": True, "status": status}
@@ -761,7 +791,7 @@ def create_app(db_path: Optional[str | Path] = None) -> FastAPI:
     @application.get("/api/settings")
     async def api_get_settings():
         settings = database.load_settings()
-        env = read_local_env()
+        env = read_local_env(resolved_env_path)
         adapter = runtime.get_exchange_adapter()
         return {
             "ok": True,
@@ -776,10 +806,12 @@ def create_app(db_path: Optional[str | Path] = None) -> FastAPI:
                     "binance_api_key_masked": mask_secret(env.get("BINANCE_API_KEY", "")),
                     "binance_api_secret_set": bool(env.get("BINANCE_API_SECRET")),
                     "telegram_bot_token_set": bool(env.get("TELEGRAM_BOT_TOKEN")),
+                    "telegram_bot_token_masked": mask_secret(env.get("TELEGRAM_BOT_TOKEN", "")),
                     "telegram_chat_id": env.get("TELEGRAM_CHAT_ID", ""),
                     "discord_webhook_set": bool(env.get("DISCORD_WEBHOOK_URL")),
                     "discord_webhook_masked": mask_secret(env.get("DISCORD_WEBHOOK_URL", "")),
                     "generic_webhook_set": bool(env.get("GENERIC_WEBHOOK_URL")),
+                    "generic_webhook_masked": mask_secret(env.get("GENERIC_WEBHOOK_URL", "")),
                 },
             },
         }
@@ -812,7 +844,7 @@ def create_app(db_path: Optional[str | Path] = None) -> FastAPI:
                 env_updates[env_key] = val.strip()
 
         if env_updates:
-            update_local_env(env_updates)
+            update_local_env(env_updates, env_path=resolved_env_path)
 
         database.add_activity(
             "info",

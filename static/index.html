@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@400;500;600;700;800&family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/styles.css?v=2.0.1" />
   <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
 </head>
 <body>
@@ -266,19 +266,19 @@
 
           <div class="form-group">
             <div class="form-label-row"><span class="form-label">🟠 Bitcoin (BTC)</span><span class="form-value" id="val-btc">40%</span></div>
-            <input type="range" id="sl-btc" min="0" max="90" step="1" value="40" oninput="onAllocSlider('BTC', this.value)" />
+            <input type="range" id="sl-btc" min="0" max="100" step="1" value="40" oninput="onAllocSlider('BTC', this.value)" />
           </div>
           <div class="form-group">
             <div class="form-label-row"><span class="form-label">🔵 Ethereum (ETH)</span><span class="form-value" id="val-eth">25%</span></div>
-            <input type="range" id="sl-eth" min="0" max="90" step="1" value="25" oninput="onAllocSlider('ETH', this.value)" />
+            <input type="range" id="sl-eth" min="0" max="100" step="1" value="25" oninput="onAllocSlider('ETH', this.value)" />
           </div>
           <div class="form-group">
             <div class="form-label-row"><span class="form-label">🟢 Solana (SOL)</span><span class="form-value" id="val-sol">15%</span></div>
-            <input type="range" id="sl-sol" min="0" max="90" step="1" value="15" oninput="onAllocSlider('SOL', this.value)" />
+            <input type="range" id="sl-sol" min="0" max="100" step="1" value="15" oninput="onAllocSlider('SOL', this.value)" />
           </div>
           <div class="form-group">
             <div class="form-label-row"><span class="form-label">💵 Stablecoin Cash (USDT)</span><span class="form-value" id="val-usdt">20%</span></div>
-            <input type="range" id="sl-usdt" min="0" max="90" step="1" value="20" oninput="onAllocSlider('USDT', this.value)" />
+            <input type="range" id="sl-usdt" min="0" max="100" step="1" value="20" oninput="onAllocSlider('USDT', this.value)" />
           </div>
 
           <hr style="border:none; border-top:1px solid var(--card-border); margin:16px 0;" />
@@ -288,17 +288,17 @@
               <span class="form-label">Rebalance Threshold (ระยะเบี่ยงเบนที่สั่งเทรด)</span>
               <span class="form-value" id="val-threshold">3.0%</span>
             </div>
-            <input type="range" id="sl-threshold" min="1.0" max="12.0" step="0.5" value="3.0" oninput="document.getElementById('val-threshold').textContent = parseFloat(this.value).toFixed(1) + '%'" />
+            <input type="range" id="sl-threshold" min="0.5" max="25.0" step="0.5" value="3.0" oninput="document.getElementById('val-threshold').textContent = parseFloat(this.value).toFixed(1) + '%'" />
           </div>
 
           <div class="grid-2" style="gap:10px; margin-bottom:14px;">
             <div>
               <label class="form-label">Trading Fee (%)</label>
-              <input class="input-field mono" type="number" id="in-fee" step="0.01" min="0" max="1" value="0.10" />
+              <input class="input-field mono" type="number" id="in-fee" step="0.01" min="0" max="2" value="0.10" />
             </div>
             <div>
               <label class="form-label">Slippage (%)</label>
-              <input class="input-field mono" type="number" id="in-slippage" step="0.01" min="0" max="1" value="0.05" />
+              <input class="input-field mono" type="number" id="in-slippage" step="0.01" min="0" max="2" value="0.05" />
             </div>
           </div>
 
@@ -421,15 +421,15 @@
           </div>
           <div>
             <label class="form-label">เงินทุนเริ่มต้น (USD)</label>
-            <input class="input-field mono" type="number" id="bt-capital" value="10000" min="100" step="500" />
+            <input class="input-field mono" type="number" id="bt-capital" value="10000" min="100" max="10000000" step="500" />
           </div>
           <div>
             <label class="form-label">Threshold (%)</label>
-            <input class="input-field mono" type="number" id="bt-threshold" value="3.0" min="0.5" max="20" step="0.5" />
+            <input class="input-field mono" type="number" id="bt-threshold" value="3.0" min="0.5" max="25" step="0.5" />
           </div>
           <div>
             <label class="form-label">Trading Fee (%)</label>
-            <input class="input-field mono" type="number" id="bt-fee" value="0.10" min="0" max="1" step="0.01" />
+            <input class="input-field mono" type="number" id="bt-fee" value="0.10" min="0" max="2" step="0.01" />
           </div>
           <div>
             <label class="form-label">ตัวกรองป้องกัน (Shields)</label>
@@ -455,8 +455,8 @@
         <div class="bento-card col-8">
           <div class="card-header">
             <div>
-              <h2 class="card-title">Backtest Equity Curve &amp; Drawdown Comparison</h2>
-              <p class="card-desc">เปรียบเทียบทุกกลยุทธ์บนชุดข้อมูลเดียวกันเป๊ะๆ</p>
+              <h2 class="card-title">Backtest Equity Curve Comparison</h2>
+              <p class="card-desc">เปรียบเทียบมูลค่าพอร์ตทุกกลยุทธ์บนชุดข้อมูลเดียวกันเป๊ะๆ</p>
             </div>
           </div>
           <div id="chart-bt-equity" class="chart-box"></div>
@@ -632,7 +632,7 @@
 
           <div class="grid-2" style="gap:10px; margin-bottom:12px;">
             <div>
-              <label class="form-label">Telegram Bot Token</label>
+              <label class="form-label">Telegram Bot Token <span id="status-tg-token" class="pill pill-slate">ยังไม่ได้ตั้งค่า</span></label>
               <input class="input-field mono" type="password" id="set-tg-token" placeholder="123456:ABC-DEF..." autocomplete="off" />
             </div>
             <div>
@@ -643,7 +643,7 @@
 
           <div class="toggle-row">
             <div class="toggle-info">
-              <strong>💬 Discord Webhook</strong>
+              <strong>💬 Discord Webhook <span id="status-dc-url" class="pill pill-slate">ยังไม่ได้ตั้งค่า</span></strong>
               <span>ส่ง Embed Card สวยๆ เข้าห้อง Discord ของคุณ</span>
             </div>
             <label class="switch">
@@ -657,7 +657,7 @@
 
           <div class="toggle-row">
             <div class="toggle-info">
-              <strong>🔗 Generic JSON Webhook (n8n / Line Relay)</strong>
+              <strong>🔗 Generic JSON Webhook (n8n / Line Relay) <span id="status-wh-url" class="pill pill-slate">ยังไม่ได้ตั้งค่า</span></strong>
               <span>ส่ง JSON payload ไปยัง Endpoint อัตโนมัติของคุณ</span>
             </div>
             <label class="switch">
@@ -740,6 +740,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v=2.0.1"></script>
 </body>
 </html>

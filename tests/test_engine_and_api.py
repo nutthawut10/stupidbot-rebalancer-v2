@@ -374,3 +374,152 @@ def test_pyinstaller_paths_and_launcher_helpers(monkeypatch, tmp_path: Path):
     assert args.no_browser is True
     free_port = launcher.pick_available_port("127.0.0.1", preferred_port=8029)
     assert 8029 <= free_port <= 8039
+
+
+# =====================================================================
+# 6. QA Regression Tests (Edge Cases, Math Invariants & Secret Safety)
+# =====================================================================
+
+
+def test_defensive_shield_preserves_high_usdt_allocations_and_exact_sum():
+    """High-USDT portfolios (>=90%) must never drop USDT or lose 100% target sum under EMA200 bear shield."""
+    bear_prices = {"BTC": 50000.0, "ETH": 2500.0, "SOL": 100.0, "USDT": 1.0}
+    bear_ema = {"BTC": 60000.0, "ETH": 2900.0, "SOL": 130.0}
+
+    # 100% USDT portfolio
+    cfg_100 = RebalancerConfig(
+        target_allocations={"BTC": 0.0, "ETH": 0.0, "SOL": 0.0, "USDT": 100.0},
+        ema200_filter_enabled=True,
+        defensive_usdt_pct=65.0,
+    )
+    eff_100, is_def_100 = compute_effective_targets(cfg_100, bear_prices, bear_ema)
+    assert is_def_100 is True
+    assert pytest.approx(sum(eff_100.values()), abs=1e-9) == 1.0
+    assert eff_100["USDT"] == 1.0
+
+    bt_100 = run_backtest(cfg_100, regime="bear")
+    assert bt_100["summary"]["primary"]["final_equity"] == cfg_100.initial_capital
+    assert bt_100["summary"]["primary"]["total_trades"] == 0
+
+    # 95% USDT / 5% BTC portfolio -> Defensive Shield must keep USDT at 95% (never lower to 90%)
+    cfg_95 = RebalancerConfig(
+        target_allocations={"BTC": 5.0, "ETH": 0.0, "SOL": 0.0, "USDT": 95.0},
+        ema200_filter_enabled=True,
+        defensive_usdt_pct=65.0,
+    )
+    eff_95, is_def_95 = compute_effective_targets(cfg_95, bear_prices, bear_ema)
+    assert is_def_95 is True
+    assert pytest.approx(sum(eff_95.values()), abs=1e-9) == 1.0
+    assert pytest.approx(eff_95["USDT"], abs=1e-9) == 0.95
+    assert pytest.approx(eff_95["BTC"], abs=1e-9) == 0.05
+
+
+def test_config_defaults_and_zero_fee_slippage_accounting():
+    """Canonical trailing_stop_pct default is 8.0 and 0% fee/slippage preserves exact accounting."""
+    cfg = RebalancerConfig(
+        initial_capital=10000.0,
+        trading_fee_pct=0.0,
+        slippage_pct=0.0,
+    )
+    assert cfg.trailing_stop_pct == 8.0
+    res = run_backtest(cfg, regime="sideways")
+    p = res["summary"]["primary"]
+    assert p["total_fees_paid"] == 0.0
+    assert abs(sum(p["final_weights_pct"].values()) - 100.0) <= 0.25
+
+
+def test_backtest_rejects_nan_infinity_and_empty_dataframe(tmp_path: Path):
+    """NaN/Infinity JSON payloads must return clean 422 (never 500); empty df raises ValueError."""
+    import pandas as pd
+
+    with pytest.raises(ValueError):
+        run_backtest(RebalancerConfig(), custom_df=pd.DataFrame())
+
+    # Single-bar custom_df must still succeed without division by zero or NaN
+    one_bar = get_market_dataframe().iloc[:1].copy()
+    single_res = run_backtest(RebalancerConfig(), custom_df=one_bar)
+    assert single_res["total_bars"] == 1
+    assert single_res["summary"]["primary"]["final_equity"] == 10000.0
+
+    app = create_app(db_path=tmp_path / "nan_test.db", env_path=tmp_path / ".env")
+    with TestClient(app) as client:
+        for raw_body in [
+            '{"initial_capital": NaN}',
+            '{"initial_capital": Infinity}',
+            '{"initial_capital": -Infinity}',
+            '{"rebalance_threshold_pct": NaN}',
+            "{malformed json",
+        ]:
+            resp = client.post(
+                "/api/backtest",
+                content=raw_body,
+                headers={"Content-Type": "application/json"},
+            )
+            assert resp.status_code == 422, f"Expected 422 for {raw_body}, got {resp.status_code}"
+
+
+def test_secret_masking_env_isolation_and_error_scrubbing(tmp_path: Path):
+    """API keys & webhook tokens must be masked (with '****'), never echoed, and scrubbed from errors."""
+    from app.database import mask_secret
+
+    for short_or_long in ["abc", "1234567", "12345678", "1234567890", "super_secret_token_987654321"]:
+        masked = mask_secret(short_or_long)
+        assert "****" in masked
+        assert short_or_long not in masked
+
+    env_file = tmp_path / ".env"
+    app = create_app(db_path=tmp_path / "sec_test.db", env_path=env_file)
+    secret_bk = "BITKUB_SUPER_SECRET_KEY_XYZ999"
+    secret_tg = "123456789:AAH_SUPER_SECRET_TELEGRAM_TOKEN"
+    secret_dc = "https://discord.com/api/webhooks/999999/SUPER_SECRET_WEBHOOK_TOKEN"
+
+    with TestClient(app) as client:
+        r_put = client.put(
+            "/api/settings",
+            json={
+                "exchange_mode": "bitkub_dry_run",
+                "dry_run_lock": True,
+                "bitkub_api_key": secret_bk,
+                "telegram_enabled": True,
+                "telegram_bot_token": secret_tg,
+                "telegram_chat_id": "555123",
+                "discord_enabled": True,
+                "discord_webhook_url": secret_dc,
+            },
+        )
+        assert r_put.status_code == 200
+        body_text = r_put.text
+        assert secret_bk not in body_text
+        assert secret_tg not in body_text
+        assert secret_dc not in body_text
+        sec = r_put.json()["settings"]["secrets_status"]
+        assert sec["bitkub_api_key_set"] is True
+        assert sec["telegram_bot_token_set"] is True
+        assert sec["discord_webhook_set"] is True
+        assert "****" in sec["bitkub_api_key_masked"]
+        assert "****" in sec["telegram_bot_token_masked"]
+
+    # Notifier error sanitizer must never echo secret URLs or tokens
+    sanitized = AsyncNotifier._sanitize_error(
+        RuntimeError(f"Connection failed to https://api.telegram.org/bot{secret_tg}/sendMessage"),
+        [secret_tg, secret_dc],
+    )
+    assert secret_tg not in sanitized
+    assert "[REDACTED]" in sanitized
+
+
+def test_bot_reset_accounting_invariants(tmp_path: Path):
+    """After reset, portfolio accounting invariants hold and warmup produces realistic history."""
+    app = create_app(db_path=tmp_path / "reset_test.db", env_path=tmp_path / ".env")
+    with TestClient(app) as client:
+        res = client.post("/api/bot/reset", json={"initial_capital": 25000.0})
+        assert res.status_code == 200
+        st = res.json()["status"]
+        eq = st["portfolio"]["equity_usd"]
+        sum_val = sum(p["value_usd"] for p in st["positions"])
+        sum_wt = sum(p["current_weight_pct"] for p in st["positions"])
+        assert abs(sum_val - eq) <= 0.15
+        assert abs(sum_wt - 100.0) <= 0.25
+        assert st["portfolio"]["peak_equity_usd"] >= eq - 0.05
+        assert st["portfolio"]["current_drawdown_pct"] <= 0.0
+        assert len(st["recent_equity"]) >= 40

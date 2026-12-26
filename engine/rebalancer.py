@@ -46,7 +46,7 @@ class RebalancerConfig:
 
     # Trailing Stop & Partial Take-Profit (top viewer request!)
     trailing_stop_enabled: bool = True
-    trailing_stop_pct: float = 10.0
+    trailing_stop_pct: float = 8.0
     trailing_stop_sell_ratio: float = 0.35  # Trim 35% of asset on trailing stop trigger
 
     partial_tp_enabled: bool = True
@@ -166,17 +166,18 @@ def compute_effective_targets(
         defensive_now = btc_price < btc_ema * (1.0 - hyst)
 
     if defensive_now:
-        defensive_usdt = min(0.90, max(base["USDT"], config.defensive_usdt_pct / 100.0))
-        risk_budget = 1.0 - defensive_usdt
         base_risk_sum = sum(base[a] for a in RISK_ASSETS)
+        if base_risk_sum <= 1e-12:
+            # Portfolio is already 100% USDT; never reduce stablecoin share or break 100% sum
+            return {"BTC": 0.0, "ETH": 0.0, "SOL": 0.0, "USDT": 1.0}, True
+
+        target_def_usdt = min(0.90, max(0.0, config.defensive_usdt_pct / 100.0))
+        defensive_usdt = min(1.0, max(base["USDT"], target_def_usdt))
+        risk_budget = max(0.0, 1.0 - defensive_usdt)
 
         effective: Dict[str, float] = {"USDT": defensive_usdt}
-        if base_risk_sum > 0:
-            for a in RISK_ASSETS:
-                effective[a] = risk_budget * (base[a] / base_risk_sum)
-        else:
-            for a in RISK_ASSETS:
-                effective[a] = 0.0
+        for a in RISK_ASSETS:
+            effective[a] = risk_budget * (base[a] / base_risk_sum)
         return effective, True
 
     return base, False

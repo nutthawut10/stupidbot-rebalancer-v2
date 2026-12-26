@@ -35,6 +35,15 @@ class AsyncNotifier:
         self.timeout_sec = timeout_sec
 
     @staticmethod
+    def _sanitize_error(exc: Exception, secrets: List[str]) -> str:
+        """Scrub secret tokens/webhook URLs before returning error text."""
+        msg = str(exc)
+        for secret in secrets:
+            if secret and len(secret) >= 4:
+                msg = msg.replace(secret, "[REDACTED]")
+        return msg[:220]
+
+    @staticmethod
     def build_trade_message(
         symbol: str,
         side: str,
@@ -66,6 +75,11 @@ class AsyncNotifier:
         """Dispatch message to all enabled channels or return dry-run preview payloads."""
         results: List[Dict[str, Any]] = []
         wanted = set(channels) if channels else {"telegram", "discord", "webhook"}
+        secrets_to_scrub = [
+            cfg.telegram_bot_token,
+            cfg.discord_webhook_url,
+            cfg.generic_webhook_url,
+        ]
 
         async with httpx.AsyncClient(timeout=self.timeout_sec) as client:
             # 1. Telegram
@@ -97,7 +111,11 @@ class AsyncNotifier:
                         )
                     except Exception as exc:
                         results.append(
-                            {"channel": "telegram", "status": "error", "detail": str(exc)}
+                            {
+                                "channel": "telegram",
+                                "status": "error",
+                                "detail": self._sanitize_error(exc, secrets_to_scrub),
+                            }
                         )
 
             # 2. Discord
@@ -135,7 +153,11 @@ class AsyncNotifier:
                         )
                     except Exception as exc:
                         results.append(
-                            {"channel": "discord", "status": "error", "detail": str(exc)}
+                            {
+                                "channel": "discord",
+                                "status": "error",
+                                "detail": self._sanitize_error(exc, secrets_to_scrub),
+                            }
                         )
 
             # 3. Generic JSON Webhook
@@ -167,7 +189,11 @@ class AsyncNotifier:
                         )
                     except Exception as exc:
                         results.append(
-                            {"channel": "webhook", "status": "error", "detail": str(exc)}
+                            {
+                                "channel": "webhook",
+                                "status": "error",
+                                "detail": self._sanitize_error(exc, secrets_to_scrub),
+                            }
                         )
 
         return {

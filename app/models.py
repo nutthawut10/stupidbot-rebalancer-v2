@@ -4,10 +4,14 @@ from __future__ import annotations
 
 from typing import Dict, List, Literal, Optional
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
-class TargetAllocations(BaseModel):
+class _StrictBaseModel(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
+
+class TargetAllocations(_StrictBaseModel):
     BTC: float = Field(40.0, ge=0.0, le=100.0)
     ETH: float = Field(25.0, ge=0.0, le=100.0)
     SOL: float = Field(15.0, ge=0.0, le=100.0)
@@ -24,7 +28,7 @@ class TargetAllocations(BaseModel):
         return {"BTC": self.BTC, "ETH": self.ETH, "SOL": self.SOL, "USDT": self.USDT}
 
 
-class BotConfigPayload(BaseModel):
+class BotConfigPayload(_StrictBaseModel):
     initial_capital: float = Field(10000.0, ge=100.0, le=10000000.0)
     target_allocations: TargetAllocations = Field(default_factory=TargetAllocations)
     rebalance_threshold_pct: float = Field(3.0, ge=0.5, le=25.0)
@@ -48,11 +52,11 @@ class BotTickRequest(BaseModel):
     steps: int = Field(1, ge=1, le=240)
 
 
-class BotResetRequest(BaseModel):
+class BotResetRequest(_StrictBaseModel):
     initial_capital: Optional[float] = Field(None, ge=100.0, le=10000000.0)
 
 
-class BacktestRequest(BaseModel):
+class BacktestRequest(_StrictBaseModel):
     regime: Literal["all", "bull", "sideways", "bear", "live_binance"] = "all"
     initial_capital: float = Field(10000.0, ge=100.0, le=10000000.0)
     target_allocations: TargetAllocations = Field(default_factory=TargetAllocations)

@@ -56,12 +56,14 @@ SECRET_ENV_KEYS = (
 
 
 def mask_secret(value: str) -> str:
-    """Return safely masked secret string for UI display."""
+    """Return safely masked secret string for UI display (always contains '****')."""
     if not value:
         return ""
-    if len(value) <= 6:
-        return "*" * len(value)
-    return f"{value[:3]}{'*' * min(10, len(value) - 6)}{value[-3:]}"
+    if len(value) <= 8:
+        return "*" * max(4, len(value))
+    if len(value) <= 12:
+        return f"{value[:2]}****{value[-2:]}"
+    return f"{value[:3]}{'*' * min(10, max(4, len(value) - 6))}{value[-3:]}"
 
 
 def read_local_env(env_path: Path = ENV_FILE_PATH) -> Dict[str, str]:

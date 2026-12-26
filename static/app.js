@@ -68,6 +68,17 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
+function parseNumOrDefault(raw, fallback) {
+  const n = Number.parseFloat(String(raw ?? ''));
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function isNarrowViewport() {
+  return window.innerWidth <= 680;
+}
+
+let _lastNarrowState = isNarrowViewport();
+
 function showToast(title, body, tone = 'blue') {
   const stack = document.getElementById('toast-stack');
   if (!stack) return;
@@ -104,6 +115,23 @@ function resizeVisibleCharts() {
 }
 
 window.addEventListener('resize', () => {
+  const nowNarrow = isNarrowViewport();
+  if (nowNarrow !== _lastNarrowState) {
+    _lastNarrowState = nowNarrow;
+    if (state.analytics) {
+      renderChart1Equity(state.analytics);
+      renderChart2Pie(state.analytics);
+      renderChart3Donut(state.analytics);
+      renderChart4Heatmap(state.analytics);
+      renderChart5Bar(state.analytics);
+    }
+    if (state.backtestData) {
+      renderBacktestCharts(state.backtestData);
+    }
+    if (state.status && state.activeTab === 'bot') {
+      renderLiveEquityChart(state.status.recent_equity || []);
+    }
+  }
   requestAnimationFrame(resizeVisibleCharts);
 });
 
@@ -246,6 +274,7 @@ function renderChart1Equity(data) {
   const chart = getOrInitChart('chart-equity');
   if (!chart) return;
   const ec = data.equity_curve;
+  const mob = isNarrowViewport();
 
   const buyPoints = (ec.buy_markers || []).map((m) => ({
     value: m.coord,
@@ -264,23 +293,25 @@ function renderChart1Equity(data) {
     textStyle: { fontFamily: PRIMARY_FONT },
     tooltip: {
       trigger: 'axis',
+      confine: true,
       backgroundColor: '#FFFFFF',
       borderColor: COLORS.grid,
       borderWidth: 1,
-      textStyle: { color: COLORS.navy, fontFamily: PRIMARY_FONT, fontSize: 12.5 },
+      textStyle: { color: COLORS.navy, fontFamily: PRIMARY_FONT, fontSize: 12 },
       axisPointer: { type: 'cross', lineStyle: { color: '#94A3B8', type: 'dashed' } },
     },
     legend: {
       top: 0,
       left: 0,
-      itemWidth: 14,
-      itemHeight: 8,
-      textStyle: { color: COLORS.slate, fontSize: 12.5, fontFamily: PRIMARY_FONT },
+      itemWidth: mob ? 10 : 14,
+      itemHeight: mob ? 6 : 8,
+      itemGap: mob ? 7 : 12,
+      textStyle: { color: COLORS.slate, fontSize: mob ? 10.5 : 12.5, fontFamily: PRIMARY_FONT },
       data: ['StupidBot V2 + EMA200', 'StupidBot V2', 'Buy & Hold', 'Periodic DCA', 'Drawdown %'],
     },
     grid: [
-      { left: 64, right: 24, top: 44, height: '56%' },
-      { left: 64, right: 24, top: '74%', height: '16%' },
+      { left: mob ? 48 : 64, right: mob ? 12 : 24, top: mob ? 68 : 44, height: mob ? '48%' : '56%' },
+      { left: mob ? 48 : 64, right: mob ? 12 : 24, top: mob ? '74%' : '74%', height: mob ? '17%' : '16%' },
     ],
     xAxis: [
       {
@@ -298,7 +329,7 @@ function renderChart1Equity(data) {
         axisLine: { lineStyle: { color: COLORS.grid } },
         axisLabel: {
           color: COLORS.slate,
-          fontSize: 11,
+          fontSize: mob ? 9.5 : 11,
           fontFamily: 'JetBrains Mono, monospace',
           formatter: (v) => v.slice(5, 10),
         },
@@ -313,9 +344,9 @@ function renderChart1Equity(data) {
         splitLine: { lineStyle: { color: '#F1F5F9' } },
         axisLabel: {
           color: COLORS.slate,
-          fontSize: 11,
+          fontSize: mob ? 10 : 11,
           fontFamily: 'JetBrains Mono, monospace',
-          formatter: (v) => '$' + Math.round(v).toLocaleString(),
+          formatter: (v) => (mob && Math.abs(v) >= 1000 ? '$' + (v / 1000).toFixed(0) + 'k' : '$' + Math.round(v).toLocaleString()),
         },
       },
       {
@@ -326,7 +357,7 @@ function renderChart1Equity(data) {
         splitLine: { lineStyle: { color: '#F1F5F9' } },
         axisLabel: {
           color: COLORS.coral,
-          fontSize: 10.5,
+          fontSize: mob ? 9.5 : 10.5,
           fontFamily: 'JetBrains Mono, monospace',
           formatter: (v) => `${v}%`,
         },
@@ -428,6 +459,7 @@ function renderChart2Pie(data) {
   const chart = getOrInitChart('chart-pie');
   if (!chart) return;
   const rows = data.live_allocation_pie || data.allocation_pie || [];
+  const mob = isNarrowViewport();
 
   const innerTarget = rows.map((r) => ({
     name: r.asset,
@@ -445,6 +477,7 @@ function renderChart2Pie(data) {
     textStyle: { fontFamily: PRIMARY_FONT },
     tooltip: {
       trigger: 'item',
+      confine: true,
       backgroundColor: '#FFFFFF',
       borderColor: COLORS.grid,
       textStyle: { color: COLORS.navy, fontFamily: PRIMARY_FONT, fontSize: 12.5 },
@@ -453,20 +486,21 @@ function renderChart2Pie(data) {
     legend: {
       bottom: 4,
       icon: 'circle',
-      textStyle: { color: COLORS.navy, fontSize: 12.5, fontWeight: 600, fontFamily: PRIMARY_FONT },
+      itemGap: mob ? 10 : 14,
+      textStyle: { color: COLORS.navy, fontSize: mob ? 11.5 : 12.5, fontWeight: 600, fontFamily: PRIMARY_FONT },
     },
     series: [
       {
         name: 'Target Allocation (เป้า)',
         type: 'pie',
-        radius: ['0%', '38%'],
-        center: ['50%', '46%'],
+        radius: mob ? ['0%', '31%'] : ['0%', '38%'],
+        center: ['50%', mob ? '44%' : '46%'],
         label: {
           position: 'inner',
-          fontSize: 10.5,
+          fontSize: mob ? 9.5 : 10.5,
           fontWeight: 700,
           color: '#FFFFFF',
-          formatter: '{b}\n{c}%',
+          formatter: (p) => (Number(p.value) >= 8 ? `${p.name}\n${Number(p.value).toFixed(0)}%` : ''),
         },
         itemStyle: { borderColor: '#FFFFFF', borderWidth: 2 },
         data: innerTarget,
@@ -474,17 +508,18 @@ function renderChart2Pie(data) {
       {
         name: 'Current Live Portfolio (จริง)',
         type: 'pie',
-        radius: ['50%', '72%'],
-        center: ['50%', '46%'],
+        radius: mob ? ['42%', '60%'] : ['50%', '72%'],
+        center: ['50%', mob ? '44%' : '46%'],
+        avoidLabelOverlap: true,
         itemStyle: { borderColor: '#FFFFFF', borderWidth: 2.5, borderRadius: 6 },
         label: {
           color: COLORS.navy,
-          fontSize: 12.5,
+          fontSize: mob ? 10.5 : 12.5,
           fontWeight: 600,
           fontFamily: PRIMARY_FONT,
-          formatter: '{b}: {c}%',
+          formatter: (p) => (mob ? `${p.name}\n${Number(p.value).toFixed(1)}%` : `${p.name}: ${Number(p.value).toFixed(2)}%`),
         },
-        labelLine: { length: 14, length2: 10, lineStyle: { color: '#CBD5E1' } },
+        labelLine: { length: mob ? 7 : 14, length2: mob ? 6 : 10, lineStyle: { color: '#CBD5E1' } },
         data: outerCurrent,
       },
     ],
@@ -497,6 +532,7 @@ function renderChart3Donut(data) {
   if (!chart) return;
   const items = data.profit_attribution_donut || [];
   const netProfit = data.summary.primary.net_profit_usd;
+  const mob = isNarrowViewport();
 
   const badge = document.getElementById('donut-net-badge');
   if (badge) {
@@ -509,6 +545,7 @@ function renderChart3Donut(data) {
     textStyle: { fontFamily: PRIMARY_FONT },
     tooltip: {
       trigger: 'item',
+      confine: true,
       backgroundColor: '#FFFFFF',
       borderColor: COLORS.grid,
       textStyle: { color: COLORS.navy, fontFamily: PRIMARY_FONT, fontSize: 12.5 },
@@ -521,24 +558,24 @@ function renderChart3Donut(data) {
     legend: {
       bottom: 0,
       icon: 'roundRect',
-      itemWidth: 11,
-      itemHeight: 11,
-      itemGap: 10,
-      textStyle: { color: COLORS.slate, fontSize: 11.5, fontFamily: PRIMARY_FONT },
+      itemWidth: mob ? 9 : 11,
+      itemHeight: mob ? 9 : 11,
+      itemGap: mob ? 6 : 10,
+      textStyle: { color: COLORS.slate, fontSize: mob ? 10 : 11.5, fontFamily: PRIMARY_FONT },
     },
     title: {
       text: fmtUSD(netProfit, 0),
       subtext: 'Net Profit (USD)',
       left: 'center',
-      top: '31%',
+      top: mob ? '28%' : '31%',
       textStyle: {
-        fontSize: 21,
+        fontSize: mob ? 16 : 21,
         fontWeight: 700,
         color: netProfit >= 0 ? COLORS.emerald : COLORS.coral,
         fontFamily: MONO_FONT,
       },
       subtextStyle: {
-        fontSize: 11.5,
+        fontSize: mob ? 10 : 11.5,
         color: COLORS.slate,
         fontFamily: PRIMARY_FONT,
       },
@@ -547,18 +584,18 @@ function renderChart3Donut(data) {
       {
         name: 'Profit Attribution',
         type: 'pie',
-        radius: ['46%', '66%'],
-        center: ['50%', '38%'],
+        radius: mob ? ['40%', '56%'] : ['46%', '66%'],
+        center: ['50%', mob ? '35%' : '38%'],
         avoidLabelOverlap: true,
         itemStyle: { borderRadius: 8, borderColor: '#FFFFFF', borderWidth: 3 },
         label: {
           show: true,
-          fontSize: 11.5,
+          fontSize: mob ? 10.5 : 11.5,
           color: COLORS.navy,
           fontFamily: PRIMARY_FONT,
           formatter: '{d}%',
         },
-        labelLine: { length: 10, length2: 8 },
+        labelLine: { length: mob ? 6 : 10, length2: mob ? 5 : 8 },
         data: items.map((it) => ({
           name: it.name,
           value: it.value,
@@ -576,6 +613,7 @@ function renderChart4Heatmap(data) {
   if (!chart) return;
   const hm = data.heatmap_7x24;
   if (!hm) return;
+  const mob = isNarrowViewport();
 
   const goldenBadge = document.getElementById('heatmap-golden-badge');
   if (goldenBadge && hm.golden_hour) {
@@ -587,29 +625,30 @@ function renderChart4Heatmap(data) {
     textStyle: { fontFamily: PRIMARY_FONT },
     tooltip: {
       position: 'top',
+      confine: true,
       backgroundColor: '#FFFFFF',
       borderColor: COLORS.grid,
-      textStyle: { color: COLORS.navy, fontFamily: PRIMARY_FONT, fontSize: 12.5 },
+      textStyle: { color: COLORS.navy, fontFamily: PRIMARY_FONT, fontSize: 12 },
       formatter: (p) => {
         const [hIdx, dIdx, score] = p.value;
         const thHour = (hIdx + 7) % 24;
         return `<strong>${hm.days_th[dIdx]} (${hm.days[dIdx]})</strong><br/>เวลา: <b>${String(hIdx).padStart(2, '0')}:00 UTC</b> (${String(thHour).padStart(2, '0')}:00 ไทย)<br/>ความหนาแน่นกำไร/ความผันผวน: <b>${score}/100</b>`;
       },
     },
-    grid: { left: 54, right: 16, top: 14, bottom: 54 },
+    grid: { left: mob ? 38 : 54, right: mob ? 8 : 16, top: 14, bottom: 54 },
     xAxis: {
       type: 'category',
       data: hm.hours.map((h) => h.slice(0, 2)),
       splitArea: { show: false },
       axisLine: { lineStyle: { color: COLORS.grid } },
-      axisLabel: { color: COLORS.slate, fontSize: 10.5, fontFamily: 'JetBrains Mono, monospace', interval: 1 },
+      axisLabel: { color: COLORS.slate, fontSize: mob ? 9.5 : 10.5, fontFamily: 'JetBrains Mono, monospace', interval: mob ? 3 : 1 },
     },
     yAxis: {
       type: 'category',
       data: hm.days,
       splitArea: { show: false },
       axisLine: { lineStyle: { color: COLORS.grid } },
-      axisLabel: { color: COLORS.navy, fontSize: 11.5, fontWeight: 600 },
+      axisLabel: { color: COLORS.navy, fontSize: mob ? 10 : 11.5, fontWeight: 600 },
     },
     visualMap: {
       min: 0,
@@ -619,9 +658,9 @@ function renderChart4Heatmap(data) {
       left: 'center',
       bottom: 4,
       itemWidth: 12,
-      itemHeight: 160,
-      text: ['Hot (ผันผวนสูง)', 'Calm'],
-      textStyle: { color: COLORS.slate, fontSize: 11 },
+      itemHeight: mob ? 110 : 160,
+      text: mob ? ['Hot', 'Calm'] : ['Hot (ผันผวนสูง)', 'Calm'],
+      textStyle: { color: COLORS.slate, fontSize: mob ? 10 : 11 },
       inRange: {
         color: ['#F0F9FF', '#BAE6FD', '#38BDF8', '#2563EB', '#F59E0B'],
       },
@@ -631,7 +670,7 @@ function renderChart4Heatmap(data) {
         name: 'Rebalance Activity Score',
         type: 'heatmap',
         data: hm.data,
-        itemStyle: { borderColor: '#FFFFFF', borderWidth: 2, borderRadius: 4 },
+        itemStyle: { borderColor: '#FFFFFF', borderWidth: mob ? 1 : 2, borderRadius: mob ? 2 : 4 },
         emphasis: {
           itemStyle: { shadowBlur: 10, shadowColor: 'rgba(37, 99, 235, 0.35)' },
         },
@@ -645,12 +684,15 @@ function renderChart5Bar(data) {
   const chart = getOrInitChart('chart-bar');
   if (!chart) return;
   const rows = data.regime_benchmarks || [];
+  const mob = isNarrowViewport();
+  const shortLabels = { bull: 'Bull', sideways: 'Sideways', bear: 'Bear' };
 
   chart.setOption({
     animationDuration: 750,
     textStyle: { fontFamily: PRIMARY_FONT },
     tooltip: {
       trigger: 'axis',
+      confine: true,
       axisPointer: { type: 'shadow' },
       backgroundColor: '#FFFFFF',
       borderColor: COLORS.grid,
@@ -660,23 +702,24 @@ function renderChart5Bar(data) {
     legend: {
       top: 0,
       icon: 'roundRect',
-      itemWidth: 11,
-      itemHeight: 11,
-      textStyle: { color: COLORS.slate, fontSize: 11.5, fontFamily: PRIMARY_FONT },
+      itemWidth: mob ? 9 : 11,
+      itemHeight: mob ? 9 : 11,
+      itemGap: mob ? 8 : 10,
+      textStyle: { color: COLORS.slate, fontSize: mob ? 10.5 : 11.5, fontFamily: PRIMARY_FONT },
     },
-    grid: { left: 48, right: 14, top: 44, bottom: 32 },
+    grid: { left: mob ? 42 : 48, right: mob ? 10 : 14, top: mob ? 56 : 44, bottom: 32 },
     xAxis: {
       type: 'category',
-      data: rows.map((r) => r.label),
+      data: rows.map((r) => (mob ? (shortLabels[r.regime] || r.label) : r.label)),
       axisLine: { lineStyle: { color: COLORS.grid } },
-      axisLabel: { color: COLORS.navy, fontSize: 11.5, fontWeight: 600 },
+      axisLabel: { color: COLORS.navy, fontSize: mob ? 11 : 11.5, fontWeight: 600, interval: 0 },
     },
     yAxis: {
       type: 'value',
       splitLine: { lineStyle: { color: '#F1F5F9' } },
       axisLabel: {
         color: COLORS.slate,
-        fontSize: 11,
+        fontSize: mob ? 10 : 11,
         fontFamily: 'JetBrains Mono, monospace',
         formatter: (v) => `${v}%`,
       },
@@ -685,28 +728,28 @@ function renderChart5Bar(data) {
       {
         name: 'Buy & Hold',
         type: 'bar',
-        barMaxWidth: 16,
+        barMaxWidth: mob ? 11 : 16,
         itemStyle: { color: '#94A3B8', borderRadius: [5, 5, 0, 0] },
         data: rows.map((r) => r.buy_and_hold_pct),
       },
       {
         name: 'DCA',
         type: 'bar',
-        barMaxWidth: 16,
+        barMaxWidth: mob ? 11 : 16,
         itemStyle: { color: COLORS.amber, borderRadius: [5, 5, 0, 0] },
         data: rows.map((r) => r.dca_pct),
       },
       {
         name: 'StupidBot V2',
         type: 'bar',
-        barMaxWidth: 16,
+        barMaxWidth: mob ? 11 : 16,
         itemStyle: { color: COLORS.emerald, borderRadius: [5, 5, 0, 0] },
         data: rows.map((r) => r.stupidbot_v2_pct),
       },
       {
         name: 'V2 + EMA200',
         type: 'bar',
-        barMaxWidth: 16,
+        barMaxWidth: mob ? 11 : 16,
         itemStyle: { color: COLORS.blue, borderRadius: [5, 5, 0, 0] },
         data: rows.map((r) => r.stupidbot_ema200_pct),
       },
@@ -832,7 +875,11 @@ function syncConfigInputs(cfg) {
   if (tgTp) tgTp.checked = Boolean(cfg.partial_tp_enabled);
 
   const defSpan = document.getElementById('val-def-usdt');
-  if (defSpan) defSpan.textContent = `${Number(cfg.defensive_usdt_pct || 65).toFixed(0)}%`;
+  if (defSpan) defSpan.textContent = `${Number(cfg.defensive_usdt_pct ?? 65).toFixed(0)}%`;
+  const tsSpan = document.getElementById('lbl-ts-pct');
+  if (tsSpan) tsSpan.textContent = `${Number(cfg.trailing_stop_pct ?? 8).toFixed(1)}%`;
+  const tpSpan = document.getElementById('lbl-tp-pct');
+  if (tpSpan) tpSpan.textContent = `+${Number(cfg.partial_tp_pct ?? 15).toFixed(1)}%`;
 }
 
 function updateAllocSliderDOM() {
@@ -851,27 +898,33 @@ function updateAllocSliderDOM() {
 }
 
 function onAllocSlider(changedAsset, rawValue) {
-  const newVal = Math.max(0, Math.min(90, Math.round(Number(rawValue))));
+  const newVal = Math.max(0, Math.min(100, Math.round(Number(rawValue))));
   state.allocations[changedAsset] = newVal;
   const others = ['BTC', 'ETH', 'SOL', 'USDT'].filter((a) => a !== changedAsset);
-  let remaining = 100 - newVal;
+  const remaining = 100 - newVal;
   const currentOtherSum = others.reduce((acc, a) => acc + state.allocations[a], 0);
 
-  if (currentOtherSum <= 0) {
+  if (remaining <= 0) {
+    others.forEach((a) => {
+      state.allocations[a] = 0;
+    });
+  } else if (currentOtherSum <= 0) {
     const share = Math.floor(remaining / others.length);
+    const rem = remaining - share * others.length;
     others.forEach((a, idx) => {
-      state.allocations[a] = idx === others.length - 1 ? remaining - share * (others.length - 1) : share;
+      state.allocations[a] = share + (idx < rem ? 1 : 0);
     });
   } else {
-    let assigned = 0;
-    others.forEach((a, idx) => {
-      if (idx === others.length - 1) {
-        state.allocations[a] = Math.max(0, remaining - assigned);
-      } else {
-        const scaled = Math.round((state.allocations[a] / currentOtherSum) * remaining);
-        state.allocations[a] = Math.max(0, scaled);
-        assigned += state.allocations[a];
-      }
+    // Largest-remainder proportional scaling guarantees exact sum === 100%
+    const exact = others.map((a) => {
+      const val = (state.allocations[a] / currentOtherSum) * remaining;
+      const fl = Math.floor(val);
+      return { asset: a, floor: fl, frac: val - fl };
+    });
+    let leftover = remaining - exact.reduce((acc, item) => acc + item.floor, 0);
+    exact.sort((a, b) => b.frac - a.frac);
+    exact.forEach((item, idx) => {
+      state.allocations[item.asset] = item.floor + (idx < leftover ? 1 : 0);
     });
   }
   updateAllocSliderDOM();
@@ -932,6 +985,7 @@ function renderActivityFeed(activities) {
 function renderLiveEquityChart(points) {
   const chart = getOrInitChart('chart-live-equity');
   if (!chart) return;
+  const mob = isNarrowViewport();
   const xs = points.map((p) => fmtShortTime(p.timestamp).slice(5, 16));
   const eqs = points.map((p) => p.equity);
   const bhs = points.map((p) => p.bh_equity);
@@ -941,6 +995,7 @@ function renderLiveEquityChart(points) {
     textStyle: { fontFamily: PRIMARY_FONT },
     tooltip: {
       trigger: 'axis',
+      confine: true,
       backgroundColor: '#FFFFFF',
       borderColor: COLORS.grid,
       textStyle: { color: COLORS.navy, fontSize: 12.5, fontFamily: PRIMARY_FONT },
@@ -948,16 +1003,16 @@ function renderLiveEquityChart(points) {
     legend: {
       top: 0,
       left: 0,
-      textStyle: { color: COLORS.slate, fontSize: 11.5 },
+      textStyle: { color: COLORS.slate, fontSize: mob ? 10.5 : 11.5 },
       data: ['Live Paper Equity', 'Buy & Hold Ref'],
     },
-    grid: { left: 60, right: 18, top: 34, bottom: 26 },
+    grid: { left: mob ? 48 : 60, right: mob ? 10 : 18, top: mob ? 38 : 34, bottom: 26 },
     xAxis: {
       type: 'category',
       data: xs,
       boundaryGap: false,
       axisLine: { lineStyle: { color: COLORS.grid } },
-      axisLabel: { color: COLORS.slate, fontSize: 10.5, fontFamily: 'JetBrains Mono, monospace' },
+      axisLabel: { color: COLORS.slate, fontSize: mob ? 9.5 : 10.5, fontFamily: 'JetBrains Mono, monospace' },
     },
     yAxis: {
       type: 'value',
@@ -965,9 +1020,9 @@ function renderLiveEquityChart(points) {
       splitLine: { lineStyle: { color: '#F1F5F9' } },
       axisLabel: {
         color: COLORS.slate,
-        fontSize: 10.5,
+        fontSize: mob ? 9.5 : 10.5,
         fontFamily: 'JetBrains Mono, monospace',
-        formatter: (v) => '$' + Math.round(v).toLocaleString(),
+        formatter: (v) => (mob && Math.abs(v) >= 1000 ? '$' + (v / 1000).toFixed(1) + 'k' : '$' + Math.round(v).toLocaleString()),
       },
     },
     series: [
@@ -1066,20 +1121,21 @@ async function resetBot() {
 
 async function saveBotConfig() {
   try {
+    const curCfg = state.status?.config || {};
     const payload = {
-      initial_capital: state.status?.config?.initial_capital || 10000,
+      initial_capital: curCfg.initial_capital ?? 10000,
       target_allocations: { ...state.allocations },
-      rebalance_threshold_pct: parseFloat(document.getElementById('sl-threshold').value),
-      check_interval_hours: 1,
-      trading_fee_pct: parseFloat(document.getElementById('in-fee').value) || 0.1,
-      slippage_pct: parseFloat(document.getElementById('in-slippage').value) || 0.05,
-      min_trade_usd: 15.0,
+      rebalance_threshold_pct: parseNumOrDefault(document.getElementById('sl-threshold').value, 3.0),
+      check_interval_hours: curCfg.check_interval_hours ?? 1,
+      trading_fee_pct: parseNumOrDefault(document.getElementById('in-fee').value, 0.1),
+      slippage_pct: parseNumOrDefault(document.getElementById('in-slippage').value, 0.05),
+      min_trade_usd: curCfg.min_trade_usd ?? 15.0,
       ema200_filter_enabled: document.getElementById('tg-ema200').checked,
-      defensive_usdt_pct: 65.0,
+      defensive_usdt_pct: curCfg.defensive_usdt_pct ?? 65.0,
       trailing_stop_enabled: document.getElementById('tg-trailing').checked,
-      trailing_stop_pct: 8.0,
+      trailing_stop_pct: curCfg.trailing_stop_pct ?? 8.0,
       partial_tp_enabled: document.getElementById('tg-partial-tp').checked,
-      partial_tp_pct: 15.0,
+      partial_tp_pct: curCfg.partial_tp_pct ?? 15.0,
     };
     const res = await apiFetch('/api/config', {
       method: 'PUT',
@@ -1101,20 +1157,21 @@ async function runBacktestLab() {
     btn.textContent = '⏳ กำลังคำนวณ...';
   }
   try {
+    const curCfg = state.status?.config || {};
     const payload = {
       regime: document.getElementById('bt-regime').value,
-      initial_capital: parseFloat(document.getElementById('bt-capital').value) || 10000,
+      initial_capital: parseNumOrDefault(document.getElementById('bt-capital').value, 10000),
       target_allocations: { ...state.allocations },
-      rebalance_threshold_pct: parseFloat(document.getElementById('bt-threshold').value) || 3.0,
-      check_interval_hours: 1,
-      trading_fee_pct: parseFloat(document.getElementById('bt-fee').value) || 0.1,
-      slippage_pct: 0.05,
+      rebalance_threshold_pct: parseNumOrDefault(document.getElementById('bt-threshold').value, 3.0),
+      check_interval_hours: curCfg.check_interval_hours ?? 1,
+      trading_fee_pct: parseNumOrDefault(document.getElementById('bt-fee').value, 0.1),
+      slippage_pct: curCfg.slippage_pct ?? 0.05,
       ema200_filter_enabled: document.getElementById('bt-ema200').checked,
-      defensive_usdt_pct: 65.0,
+      defensive_usdt_pct: curCfg.defensive_usdt_pct ?? 65.0,
       trailing_stop_enabled: document.getElementById('bt-ts').checked,
-      trailing_stop_pct: 8.0,
+      trailing_stop_pct: curCfg.trailing_stop_pct ?? 8.0,
       partial_tp_enabled: document.getElementById('bt-tp').checked,
-      partial_tp_pct: 15.0,
+      partial_tp_pct: curCfg.partial_tp_pct ?? 15.0,
     };
 
     const data = await apiFetch('/api/backtest', {
@@ -1174,27 +1231,32 @@ function renderBacktestCompareCards(data) {
 }
 
 function renderBacktestCharts(data) {
+  const mob = isNarrowViewport();
   const eqChart = getOrInitChart('chart-bt-equity');
   if (eqChart) {
     const ec = data.equity_curve;
     eqChart.setOption({
       animationDuration: 650,
       textStyle: { fontFamily: PRIMARY_FONT },
-      tooltip: { trigger: 'axis', backgroundColor: '#FFFFFF', borderColor: COLORS.grid, textStyle: { color: COLORS.navy, fontFamily: PRIMARY_FONT } },
-      legend: { top: 0, left: 0, textStyle: { color: COLORS.slate, fontSize: 12, fontFamily: PRIMARY_FONT } },
-      grid: { left: 62, right: 20, top: 38, bottom: 30 },
+      tooltip: { trigger: 'axis', confine: true, backgroundColor: '#FFFFFF', borderColor: COLORS.grid, textStyle: { color: COLORS.navy, fontFamily: PRIMARY_FONT } },
+      legend: { top: 0, left: 0, itemWidth: mob ? 10 : 14, itemGap: mob ? 8 : 12, textStyle: { color: COLORS.slate, fontSize: mob ? 10.5 : 12, fontFamily: PRIMARY_FONT } },
+      grid: { left: mob ? 48 : 62, right: mob ? 10 : 20, top: mob ? 56 : 38, bottom: 30 },
       xAxis: {
         type: 'category',
         data: ec.timestamps.map((t) => t.slice(5, 10)),
         boundaryGap: false,
         axisLine: { lineStyle: { color: COLORS.grid } },
-        axisLabel: { color: COLORS.slate, fontSize: 10.5, fontFamily: 'JetBrains Mono, monospace' },
+        axisLabel: { color: COLORS.slate, fontSize: mob ? 9.5 : 10.5, fontFamily: 'JetBrains Mono, monospace' },
       },
       yAxis: {
         type: 'value',
         scale: true,
         splitLine: { lineStyle: { color: '#F1F5F9' } },
-        axisLabel: { color: COLORS.slate, fontSize: 10.5, formatter: (v) => '$' + Math.round(v).toLocaleString() },
+        axisLabel: {
+          color: COLORS.slate,
+          fontSize: mob ? 9.5 : 10.5,
+          formatter: (v) => (mob && Math.abs(v) >= 1000 ? '$' + (v / 1000).toFixed(0) + 'k' : '$' + Math.round(v).toLocaleString()),
+        },
       },
       series: [
         { name: 'V2 + EMA200', type: 'line', data: ec.stupidbot_ema200, showSymbol: false, smooth: 0.2, lineStyle: { width: 3, color: COLORS.blue }, itemStyle: { color: COLORS.blue } },
@@ -1211,23 +1273,23 @@ function renderBacktestCharts(data) {
     mChart.setOption({
       animationDuration: 650,
       textStyle: { fontFamily: PRIMARY_FONT },
-      tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, backgroundColor: '#FFFFFF', borderColor: COLORS.grid, textStyle: { color: COLORS.navy, fontFamily: PRIMARY_FONT } },
-      legend: { top: 0, textStyle: { color: COLORS.slate, fontSize: 11.5, fontFamily: PRIMARY_FONT } },
-      grid: { left: 46, right: 12, top: 38, bottom: 30 },
+      tooltip: { trigger: 'axis', confine: true, axisPointer: { type: 'shadow' }, backgroundColor: '#FFFFFF', borderColor: COLORS.grid, textStyle: { color: COLORS.navy, fontFamily: PRIMARY_FONT } },
+      legend: { top: 0, textStyle: { color: COLORS.slate, fontSize: mob ? 10.5 : 11.5, fontFamily: PRIMARY_FONT } },
+      grid: { left: mob ? 42 : 46, right: 12, top: 38, bottom: 30 },
       xAxis: {
         type: 'category',
-        data: rows.map((r) => r.month),
+        data: rows.map((r) => (mob ? r.month.slice(2) : r.month)),
         axisLine: { lineStyle: { color: COLORS.grid } },
-        axisLabel: { color: COLORS.slate, fontSize: 10.5, fontFamily: 'JetBrains Mono, monospace' },
+        axisLabel: { color: COLORS.slate, fontSize: mob ? 9.5 : 10.5, fontFamily: 'JetBrains Mono, monospace' },
       },
       yAxis: {
         type: 'value',
         splitLine: { lineStyle: { color: '#F1F5F9' } },
-        axisLabel: { color: COLORS.slate, fontSize: 10.5, formatter: (v) => `${v}%` },
+        axisLabel: { color: COLORS.slate, fontSize: mob ? 9.5 : 10.5, formatter: (v) => `${v}%` },
       },
       series: [
-        { name: 'StupidBot V2', type: 'bar', barMaxWidth: 16, itemStyle: { color: COLORS.blue, borderRadius: [4, 4, 0, 0] }, data: rows.map((r) => r.bot_return_pct) },
-        { name: 'Buy & Hold', type: 'bar', barMaxWidth: 16, itemStyle: { color: '#CBD5E1', borderRadius: [4, 4, 0, 0] }, data: rows.map((r) => r.buy_and_hold_pct) },
+        { name: 'StupidBot V2', type: 'bar', barMaxWidth: mob ? 12 : 16, itemStyle: { color: COLORS.blue, borderRadius: [4, 4, 0, 0] }, data: rows.map((r) => r.bot_return_pct) },
+        { name: 'Buy & Hold', type: 'bar', barMaxWidth: mob ? 12 : 16, itemStyle: { color: '#CBD5E1', borderRadius: [4, 4, 0, 0] }, data: rows.map((r) => r.buy_and_hold_pct) },
       ],
     }, true);
   }
@@ -1311,6 +1373,21 @@ async function loadSettings() {
       bnStat.textContent = sec.binance_api_key_set ? `ตั้งค่าแล้ว (${sec.binance_api_key_masked})` : 'ยังไม่ได้ตั้งค่า';
       bnStat.className = `pill ${sec.binance_api_key_set ? 'pill-emerald' : 'pill-slate'}`;
     }
+    const tgStat = document.getElementById('status-tg-token');
+    if (tgStat) {
+      tgStat.textContent = sec.telegram_bot_token_set ? `ตั้งค่าแล้ว (${sec.telegram_bot_token_masked})` : 'ยังไม่ได้ตั้งค่า';
+      tgStat.className = `pill ${sec.telegram_bot_token_set ? 'pill-emerald' : 'pill-slate'}`;
+    }
+    const dcStat = document.getElementById('status-dc-url');
+    if (dcStat) {
+      dcStat.textContent = sec.discord_webhook_set ? 'ตั้งค่าแล้ว' : 'ยังไม่ได้ตั้งค่า';
+      dcStat.className = `pill ${sec.discord_webhook_set ? 'pill-emerald' : 'pill-slate'}`;
+    }
+    const whStat = document.getElementById('status-wh-url');
+    if (whStat) {
+      whStat.textContent = sec.generic_webhook_set ? 'ตั้งค่าแล้ว' : 'ยังไม่ได้ตั้งค่า';
+      whStat.className = `pill ${sec.generic_webhook_set ? 'pill-emerald' : 'pill-slate'}`;
+    }
   } catch (err) {
     showToast('โหลดการตั้งค่าไม่สำเร็จ', err.message, 'coral');
   }
@@ -1336,7 +1413,7 @@ async function saveSettings() {
     };
     await apiFetch('/api/settings', { method: 'PUT', body: JSON.stringify(payload) });
     // Clear sensitive inputs after saving
-    ['set-bk-key', 'set-bk-secret', 'set-bn-key', 'set-bn-secret', 'set-tg-token', 'set-dc-url'].forEach((id) => {
+    ['set-bk-key', 'set-bk-secret', 'set-bn-key', 'set-bn-secret', 'set-tg-token', 'set-dc-url', 'set-wh-url'].forEach((id) => {
       const el = document.getElementById(id);
       if (el) el.value = '';
     });
