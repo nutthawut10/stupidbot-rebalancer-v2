@@ -19,3 +19,9 @@ data/*.db-shm
 Thumbs.db
 .vscode/
 .idea/
+
+# PyInstaller / Standalone Builds (attached to GitHub Releases instead of git history)
+build/
+dist/
+*.spec
+*.exe

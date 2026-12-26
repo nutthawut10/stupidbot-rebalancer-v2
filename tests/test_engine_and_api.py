@@ -344,3 +344,33 @@ def test_all_fastapi_endpoints_end_to_end(tmp_path: Path):
             assert "status" in hello
             ws.send_text("ping")
             assert ws.receive_json()["type"] == "pong"
+
+
+def test_pyinstaller_paths_and_launcher_helpers(monkeypatch, tmp_path: Path):
+    import sys
+
+    import launcher
+    from app.database import get_bundle_dir, get_runtime_dir
+
+    # Source mode: bundle & runtime both resolve to repo root
+    repo_root = Path(__file__).resolve().parent.parent
+    assert get_bundle_dir() == repo_root
+    assert get_runtime_dir() == repo_root
+
+    # Frozen PyInstaller mode: assets from _MEIPASS, writable data next to .exe
+    fake_meipass = tmp_path / "meipass_assets"
+    fake_exe_dir = tmp_path / "portable_exe_dir"
+    fake_exe = fake_exe_dir / "StupidBotStudioV2.exe"
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "_MEIPASS", str(fake_meipass), raising=False)
+    monkeypatch.setattr(sys, "executable", str(fake_exe))
+
+    assert get_bundle_dir() == fake_meipass
+    assert get_runtime_dir() == fake_exe_dir.resolve()
+
+    # Launcher CLI flags & port selection
+    args = launcher.parse_args(["--port", "8029", "--no-browser"])
+    assert args.port == 8029
+    assert args.no_browser is True
+    free_port = launcher.pick_available_port("127.0.0.1", preferred_port=8029)
+    assert 8029 <= free_port <= 8039

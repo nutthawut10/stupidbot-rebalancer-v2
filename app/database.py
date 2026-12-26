@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import sys
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -21,9 +22,26 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from engine.rebalancer import ExecutedOrder, PortfolioState, RebalancerConfig
 
-BASE_DIR = Path(__file__).resolve().parent.parent
-DEFAULT_DB_PATH = BASE_DIR / "data" / "stupidbot.db"
-ENV_FILE_PATH = BASE_DIR / ".env"
+
+def get_bundle_dir() -> Path:
+    """Return read-only bundled assets dir (sys._MEIPASS when frozen, repo root in source)."""
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        return Path(sys._MEIPASS)  # type: ignore[attr-defined]
+    return Path(__file__).resolve().parent.parent
+
+
+def get_runtime_dir() -> Path:
+    """Return writable runtime dir (exe folder when frozen, repo root in source)."""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent.parent
+
+
+BUNDLE_DIR = get_bundle_dir()
+RUNTIME_DIR = get_runtime_dir()
+BASE_DIR = RUNTIME_DIR
+DEFAULT_DB_PATH = RUNTIME_DIR / "data" / "stupidbot.db"
+ENV_FILE_PATH = RUNTIME_DIR / ".env"
 
 SECRET_ENV_KEYS = (
     "BITKUB_API_KEY",
@@ -74,6 +92,7 @@ def update_local_env(updates: Dict[str, str], env_path: Path = ENV_FILE_PATH) ->
     for k, v in existing.items():
         safe_val = str(v).replace("\n", "").replace("\r", "")
         lines.append(f'{k}="{safe_val}"')
+    env_path.parent.mkdir(parents=True, exist_ok=True)
     env_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 

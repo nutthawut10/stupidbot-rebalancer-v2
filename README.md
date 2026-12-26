@@ -10,7 +10,8 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-2563EB.svg?style=flat-square" alt="MIT License" /></a>
+  <a href="https://github.com/nutthawut10/stupidbot-rebalancer-v2/releases/latest"><img src="https://img.shields.io/badge/Download-Windows%20.exe%20(v2.0.0)-2563EB.svg?style=flat-square&logo=windows" alt="Download Windows .exe" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-0B3954.svg?style=flat-square" alt="MIT License" /></a>
   <img src="https://img.shields.io/badge/Python-3.10%2B-10B981.svg?style=flat-square" alt="Python 3.10+" />
   <img src="https://img.shields.io/badge/FastAPI-Uvicorn-0B3954.svg?style=flat-square" alt="FastAPI" />
   <img src="https://img.shields.io/badge/Paper%20Trading-100%25%20Safe-10B981.svg?style=flat-square" alt="Paper Trading Safe" />
@@ -19,9 +20,32 @@
 
 ---
 
+## 🚀 ดาวน์โหลดใช้งานได้ 2 ช่องทาง (2 Ways to Run)
+
+เลือกวิธีที่ถนัดได้เลย — ทั้งแบบ **ดับเบิลคลิก `.exe` ใช้งานได้ทันที** และแบบ **Open-Source เต็มรูปแบบ** สำหรับสาย Dev!
+
+### 📦 ช่องทางที่ 1: สำหรับผู้ใช้ทั่วไป — ไม่ต้องลง Python (1-Click Windows `.exe`)
+1. ดาวน์โหลดไฟล์ **`StupidBotStudioV2.exe`** จาก 👉 **[GitHub Releases v2.0.0 (Latest)](https://github.com/nutthawut10/stupidbot-rebalancer-v2/releases/latest)**
+2. **ดับเบิลคลิก `StupidBotStudioV2.exe`** ได้ทันที!
+3. โปรแกรมจะสตาร์ทเซิร์ฟเวอร์ในเครื่อง (`127.0.0.1:8000`) และเปิดหน้าเว็บ **StupidBot Studio V2** บนเบราว์เซอร์ให้อัตโนมัติ พร้อมบันทึกฐานข้อมูล `data/stupidbot.db` และการตั้งค่า `.env` ไว้ข้างไฟล์ `.exe` (ปิด-เปิดใหม่ข้อมูลไม่หาย!)
+
+> 💡 *หมายเหตุ Windows SmartScreen:* เนื่องจากเป็นไฟล์ `.exe` Open-Source ที่ไม่ได้ซื้อใบรับรองดิจิทัลเชิงพาณิชย์ หาก Windows แจ้งเตือนครั้งแรกสามารถกด **More info → Run anyway** หรือตรวจสอบโค้ดและรันจาก Source Code ด้านล่างได้ 100%
+
+### 💻 ช่องทางที่ 2: สำหรับสาย Dev / นำไปต่อยอด (Full Open-Source)
+```bash
+git clone https://github.com/nutthawut10/stupidbot-rebalancer-v2.git
+cd stupidbot-rebalancer-v2
+start.bat
+```
+- **Windows:** ดับเบิลคลิก `start.bat` (สร้าง `.venv` + ติดตั้งแพ็กเกจ + เปิดหน้าเว็บให้อัตโนมัติ) หรือรันตรงด้วย `python launcher.py` / `uvicorn app.main:app --host 127.0.0.1 --port 8000`
+- **macOS / Linux:** `chmod +x start.sh && ./start.sh`
+- **Docker:** `docker build -t stupidbot-v2 . && docker run -p 8000:8000 stupidbot-v2`
+
+---
+
 ## 🎯 ทำไมต้อง V2? (Why StupidBot Studio V2?)
 
-กลับมาตามสัญญาตั้งแต่วันแรกที่เปิดช่อง **Stupid Bot** — ครั้งนี้ **ไม่แจกไฟล์ `.exe` จอดำที่ติด AntiVirus** และ **ไม่ต้องเปิด Notepad แก้ไฟล์ `config.ini`** อีกต่อไป! เปิด Source Code ให้ดูและปรับแต่งได้ทุกบรรทัด ฟรี 100% ภายใต้ MIT License
+กลับมาตามสัญญาตั้งแต่วันแรกที่เปิดช่อง **Stupid Bot** — ครั้งนี้ **เปิด Source Code 100% ทุกบรรทัด (MIT License)** ให้สาย Dev ตรวจสอบและต่อยอดได้อิสระ พร้อมแจก **Standalone Windows `.exe` ที่เปิดหน้าเว็บ Web UI สว่างสะอาดตาให้อัตโนมัติ** และ **ไม่ต้องเปิด Notepad แก้ไฟล์ `config.ini`** อีกต่อไป!
 
 - 🌤️ **Clean & Bright Light-Mode Web UI:** หน้าเว็บแดชบอร์ดสว่าง สบายตา อ่านง่าย พร้อม 5 กราฟวิเคราะห์แบบ Interactive (Apache ECharts 5)
 - 🛡️ **EMA 200 Defensive Trend Filter:** เกราะป้องกันตลาดขาลง ย้ายพอร์ตเข้า USDT อัตโนมัติเมื่อ BTC หลุดเส้น EMA 200
@@ -109,7 +133,8 @@ stupidbot-rebalancer-v2/
 ├── brand/                   # Stupid Bot Channel official SVG brand assets
 ├── tests/
 │   └── test_engine_and_api.py
-├── start.bat / start.sh     # 1-click launchers
+├── launcher.py              # Standalone Windows .exe & auto-browser launcher
+├── start.bat / start.sh     # 1-click source launchers
 └── Dockerfile
 ```
 

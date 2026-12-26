@@ -25,6 +25,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.database import (
     BASE_DIR,
+    BUNDLE_DIR,
     Database,
     mask_secret,
     read_local_env,
@@ -55,8 +56,8 @@ from engine.rebalancer import (
 from exchanges.adapters import BinanceAdapter, BitkubAdapter, PaperExchangeAdapter
 from exchanges.market_feed import fetch_binance_hourly_dataframe, fetch_live_prices
 
-STATIC_DIR = BASE_DIR / "static"
-BRAND_DIR = BASE_DIR / "brand"
+STATIC_DIR = BUNDLE_DIR / "static"
+BRAND_DIR = BUNDLE_DIR / "brand"
 
 # Clean inline fallback SVGs served if brand-designer's files are not yet on disk
 FALLBACK_SVGS: Dict[str, str] = {
@@ -490,6 +491,10 @@ def create_app(db_path: Optional[str | Path] = None) -> FastAPI:
             media = (
                 "image/svg+xml"
                 if safe_name.endswith(".svg")
+                else "image/png"
+                if safe_name.endswith(".png")
+                else "image/x-icon"
+                if safe_name.endswith(".ico")
                 else "application/json"
                 if safe_name.endswith(".json")
                 else "application/octet-stream"
