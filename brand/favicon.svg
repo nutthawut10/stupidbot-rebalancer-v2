@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <defs>
+    <linearGradient id="favHead" x1="8" y1="20" x2="56" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F8FAFC" />
+      <stop offset="100%" stop-color="#DCE9F5" />
+    </linearGradient>
+    <linearGradient id="favEye" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#38BDF8" />
+      <stop offset="100%" stop-color="#0284C7" />
+    </linearGradient>
+  </defs>
+  <!-- Antenna stem -->
+  <line x1="32" y1="13" x2="32" y2="23" stroke="#0B3954" stroke-width="4.5" stroke-linecap="round" />
+  <!-- Antenna red tip -->
+  <circle cx="32" cy="9.5" r="5.5" fill="#EF4444" stroke="#0B3954" stroke-width="4" />
+  <!-- Head rounded pill -->
+  <rect x="6" y="22" width="52" height="35" rx="17.5" fill="url(#favHead)" stroke="#0B3954" stroke-width="5" />
+  <!-- Left sky-blue eye -->
+  <circle cx="22.5" cy="39.5" r="6.8" fill="url(#favEye)" stroke="#0B3954" stroke-width="4" />
+  <circle cx="20.8" cy="37.8" r="1.6" fill="#E0F2FE" />
+  <!-- Right sky-blue eye -->
+  <circle cx="41.5" cy="39.5" r="6.8" fill="url(#favEye)" stroke="#0B3954" stroke-width="4" />
+  <circle cx="39.8" cy="37.8" r="1.6" fill="#E0F2FE" />
+</svg>

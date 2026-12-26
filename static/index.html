@@ -1,0 +1,745 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>StupidBot Studio — Smart Rebalancing Bot V2</title>
+  <link rel="icon" type="image/svg+xml" href="/brand/favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@400;500;600;700;800&family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
+</head>
+<body>
+  <!-- Sticky Clean White Header -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-wrap" href="#" onclick="switchTab('overview'); return false;">
+        <img class="brand-logo-img" src="/brand/logo-horizontal.svg" alt="StupidBot Studio V2 Logo" />
+      </a>
+
+      <nav class="nav-tabs" role="tablist" aria-label="Main Navigation">
+        <button class="nav-tab active" data-tab="overview" onclick="switchTab('overview')">
+          📊 ภาพรวม
+        </button>
+        <button class="nav-tab" data-tab="bot" onclick="switchTab('bot')">
+          🤖 ควบคุมบอท
+        </button>
+        <button class="nav-tab" data-tab="backtest" onclick="switchTab('backtest')">
+          🧪 Backtest
+        </button>
+        <button class="nav-tab" data-tab="trades" onclick="switchTab('trades')">
+          📋 ประวัติเทรด
+        </button>
+        <button class="nav-tab" data-tab="settings" onclick="switchTab('settings')">
+          ⚙️ ตั้งค่า &amp; แจ้งเตือน
+        </button>
+      </nav>
+
+      <div class="topbar-right">
+        <div id="header-status-chip" class="status-chip paused">
+          <span class="pulse-dot"></span>
+          <span id="header-status-text">Paper Mode • Paused</span>
+        </div>
+        <button class="btn-ghost" onclick="openAboutModal()">
+          ℹ️ เกี่ยวกับช่อง
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- ================================================================
+         TAB 1: OVERVIEW DASHBOARD (6 KPIs + ALL 5 ANIMATED ECHARTS)
+         ================================================================ -->
+    <section id="tab-overview" class="tab-panel active">
+      <div class="hero-bar">
+        <div class="hero-left">
+          <h1>
+            Smart Rebalancing Command Center
+            <span class="hero-badge">100% Open-Source • Paper Mode Ready</span>
+          </h1>
+          <p class="hero-subtitle">
+            ซื้อถูก-ขายแพงอัตโนมัติ พร้อมเกราะ EMA 200 Trend Filter และ Trailing Stop — ติดตามผลงานเทียบ Buy &amp; Hold และ DCA แบบเรียลไทม์
+          </p>
+        </div>
+
+        <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+          <div class="ticker-strip" id="live-ticker-strip">
+            <div class="ticker-pill"><span class="ticker-sym">BTC</span><span class="ticker-price mono" id="tick-btc">--</span><span class="ticker-chg up mono" id="chg-btc">--</span></div>
+            <div class="ticker-pill"><span class="ticker-sym">ETH</span><span class="ticker-price mono" id="tick-eth">--</span><span class="ticker-chg up mono" id="chg-eth">--</span></div>
+            <div class="ticker-pill"><span class="ticker-sym">SOL</span><span class="ticker-price mono" id="tick-sol">--</span><span class="ticker-chg up mono" id="chg-sol">--</span></div>
+          </div>
+
+          <div class="seg-group" id="overview-regime-seg">
+            <button class="seg-btn active" data-regime="all" onclick="setOverviewRegime('all')">180 วันรวม</button>
+            <button class="seg-btn" data-regime="bull" onclick="setOverviewRegime('bull')">Bull</button>
+            <button class="seg-btn" data-regime="sideways" onclick="setOverviewRegime('sideways')">Sideways</button>
+            <button class="seg-btn" data-regime="bear" onclick="setOverviewRegime('bear')">Bear</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 6 Live KPI Cards -->
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-top">
+            <span class="kpi-label">พอร์ตจำลอง (Live Equity)</span>
+            <span class="kpi-icon blue">💼</span>
+          </div>
+          <div class="kpi-value" id="kpi-live-equity">$10,000.00</div>
+          <div class="kpi-sub">
+            <span class="pill pill-emerald mono" id="kpi-live-return">+0.00%</span>
+            <span id="kpi-live-drift">Drift 0.0%</span>
+          </div>
+        </div>
+
+        <div class="kpi-card">
+          <div class="kpi-top">
+            <span class="kpi-label">ผลตอบแทนกลยุทธ์ V2</span>
+            <span class="kpi-icon emerald">📈</span>
+          </div>
+          <div class="kpi-value" id="kpi-bt-return">+0.00%</div>
+          <div class="kpi-sub">
+            <span id="kpi-bt-final" class="mono">$10,000</span>
+            <span>vs B&amp;H <strong id="kpi-bh-return" class="mono">0%</strong></span>
+          </div>
+        </div>
+
+        <div class="kpi-card">
+          <div class="kpi-top">
+            <span class="kpi-label">Rebalance Alpha ส่วนเพิ่ม</span>
+            <span class="kpi-icon sky">⚡</span>
+          </div>
+          <div class="kpi-value" id="kpi-alpha">+0.00%</div>
+          <div class="kpi-sub">
+            <span class="pill pill-blue">เหนือกว่าถือเฉยๆ</span>
+          </div>
+        </div>
+
+        <div class="kpi-card">
+          <div class="kpi-top">
+            <span class="kpi-label">Max Drawdown สูงสุด</span>
+            <span class="kpi-icon coral">🛡️</span>
+          </div>
+          <div class="kpi-value" id="kpi-max-dd">-0.00%</div>
+          <div class="kpi-sub">
+            <span class="pill pill-emerald mono" id="kpi-dd-saved">ลดเจ็บ +0.0%</span>
+          </div>
+        </div>
+
+        <div class="kpi-card">
+          <div class="kpi-top">
+            <span class="kpi-label">Sharpe Ratio &amp; รอบเทรด</span>
+            <span class="kpi-icon amber">🏆</span>
+          </div>
+          <div class="kpi-value" id="kpi-sharpe">0.00</div>
+          <div class="kpi-sub">
+            <span>รีบาลานซ์ <strong id="kpi-rebal-count" class="mono">0</strong> รอบ</span>
+          </div>
+        </div>
+
+        <div class="kpi-card">
+          <div class="kpi-top">
+            <span class="kpi-label">เกราะ EMA 200 &amp; ค่าฟี</span>
+            <span class="kpi-icon navy">🔒</span>
+          </div>
+          <div class="kpi-value" id="kpi-ema-status">STANDBY</div>
+          <div class="kpi-sub">
+            <span>ค่าฟีรวม <strong id="kpi-fees-paid" class="mono">$0.00</strong></span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Chart 1: Portfolio Equity Curve + Drawdown Overlay + Buy/Sell Rebalance Dots -->
+      <div class="bento-card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">1. Portfolio Equity Curve &amp; Drawdown Shield (Line / Area Chart)</h2>
+            <p class="card-desc">เปรียบเทียบมูลค่าพอร์ต StupidBot V2 + EMA200 vs. StupidBot V2 vs. Buy &amp; Hold vs. Periodic DCA พร้อมจุดซื้อ (เขียว) / ขาย (แดง)</p>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <span class="pill pill-emerald">● จุดซื้อ Rebalance (BUY)</span>
+            <span class="pill pill-coral">● จุดขายทำกำไร (SELL)</span>
+            <button class="btn btn-primary btn-sm" onclick="switchTab('bot')">🚀 ไปหน้าควบคุมบอทสด</button>
+          </div>
+        </div>
+        <div id="chart-equity" class="chart-box tall"></div>
+      </div>
+
+      <!-- Row 2: Chart 2 (Pie) & Chart 3 (Donut) -->
+      <div class="grid-2">
+        <div class="bento-card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">2. Asset Allocation: Current vs. Target (Pie Chart)</h2>
+              <p class="card-desc">วงนอก = สัดส่วนพอร์ตปัจจุบัน | วงใน = เป้าหมายที่ตั้งไว้ (BTC / ETH / SOL / USDT)</p>
+            </div>
+            <span class="pill pill-blue" id="pie-shield-badge">สัดส่วนปกติ</span>
+          </div>
+          <div id="chart-pie" class="chart-box"></div>
+        </div>
+
+        <div class="bento-card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">3. Profit &amp; Cost Attribution (Donut Chart)</h2>
+              <p class="card-desc">แยกองค์ประกอบผลตอบแทน: แนวโน้มตลาด, Rebalance Alpha, เกราะ EMA200 และค่าธรรมเนียม</p>
+            </div>
+            <span class="pill pill-emerald" id="donut-net-badge">Net PnL</span>
+          </div>
+          <div id="chart-donut" class="chart-box"></div>
+        </div>
+      </div>
+
+      <!-- Row 3: Chart 4 (7x24 Heatmap) & Chart 5 (Regime Bar Benchmark) -->
+      <div class="grid-12">
+        <div class="bento-card col-7">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">4. Volatility &amp; Rebalance Profit Density 7×24 (Heatmap)</h2>
+              <p class="card-desc">แผนที่ความร้อนวันในสัปดาห์ × ชั่วโมง (UTC) — หาช่วงเวลาทองที่ตลาดผันผวนและรีบาลานซ์ทำกำไรได้ดีที่สุด</p>
+            </div>
+            <span class="pill pill-amber" id="heatmap-golden-badge">🔥 Golden Hour: --</span>
+          </div>
+          <div id="chart-heatmap" class="chart-box"></div>
+        </div>
+
+        <div class="bento-card col-5">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">5. Strategy Benchmark by Regime (Bar Chart)</h2>
+              <p class="card-desc">วัดผลตรงๆ ใน 3 สภาวะตลาด: ขาขึ้น (Bull), ไซด์เวย์ (Sideways), และขาลง (Bear)</p>
+            </div>
+            <span class="pill pill-sky">Return %</span>
+          </div>
+          <div id="chart-bar" class="chart-box"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================
+         TAB 2: BOT CONTROL & LIVE PAPER STUDIO
+         ================================================================ -->
+    <section id="tab-bot" class="tab-panel">
+      <div class="hero-bar">
+        <div class="hero-left">
+          <h1>
+            Live Paper Trading Studio
+            <span class="hero-badge" id="bot-regime-badge">Regime: Sideways</span>
+          </h1>
+          <p class="hero-subtitle">
+            กดเริ่มบอทเพื่อดูการรีบาลานซ์สดๆ ปรับความเร็ว Demo 1x / 10x / 60x พร้อมปรับสัดส่วนและเปิดเกราะป้องกันได้ทันที (บันทึกสถานะลง SQLite อัตโนมัติ)
+          </p>
+        </div>
+
+        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+          <div class="seg-group" id="speed-seg">
+            <button class="seg-btn" data-speed="1" onclick="setSpeed(1)">1x ปกติ</button>
+            <button class="seg-btn active" data-speed="10" onclick="setSpeed(10)">10x เร็ว</button>
+            <button class="seg-btn" data-speed="60" onclick="setSpeed(60)">60x Demo</button>
+          </div>
+          <button class="btn btn-emerald" id="btn-start-bot" onclick="startBot()">▶ เริ่มบอท (Start)</button>
+          <button class="btn btn-amber" id="btn-stop-bot" onclick="stopBot()" style="display:none;">⏸ หยุดชั่วคราว (Pause)</button>
+          <button class="btn btn-outline" onclick="stepBot(12)">⏭ ข้าม +12 ชม.</button>
+          <button class="btn btn-coral-outline" onclick="resetBot()">↺ รีเซ็ตพอร์ต</button>
+        </div>
+      </div>
+
+      <div class="grid-12">
+        <!-- Left: Strategy Sliders & Risk Toggles -->
+        <div class="bento-card col-5">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">ตั้งค่าสัดส่วน &amp; กลยุทธ์ (Strategy Rules)</h2>
+              <p class="card-desc">เลื่อนสไลเดอร์แล้วระบบจะปรับสมดุลรวมเป็น 100% อัตโนมัติ</p>
+            </div>
+            <span class="pill pill-blue mono" id="alloc-total-pill">รวม 100%</span>
+          </div>
+
+          <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:14px;">
+            <button class="btn btn-outline btn-sm" onclick="applyPreset(40,25,15,20)">⚖️ สมดุล (40/25/15/20)</button>
+            <button class="btn btn-outline btn-sm" onclick="applyPreset(35,15,10,40)">🛡️ ปลอดภัย (35/15/10/40)</button>
+            <button class="btn btn-outline btn-sm" onclick="applyPreset(45,30,20,5)">🚀 สายซิ่ง (45/30/20/5)</button>
+          </div>
+
+          <div class="form-group">
+            <div class="form-label-row"><span class="form-label">🟠 Bitcoin (BTC)</span><span class="form-value" id="val-btc">40%</span></div>
+            <input type="range" id="sl-btc" min="0" max="90" step="1" value="40" oninput="onAllocSlider('BTC', this.value)" />
+          </div>
+          <div class="form-group">
+            <div class="form-label-row"><span class="form-label">🔵 Ethereum (ETH)</span><span class="form-value" id="val-eth">25%</span></div>
+            <input type="range" id="sl-eth" min="0" max="90" step="1" value="25" oninput="onAllocSlider('ETH', this.value)" />
+          </div>
+          <div class="form-group">
+            <div class="form-label-row"><span class="form-label">🟢 Solana (SOL)</span><span class="form-value" id="val-sol">15%</span></div>
+            <input type="range" id="sl-sol" min="0" max="90" step="1" value="15" oninput="onAllocSlider('SOL', this.value)" />
+          </div>
+          <div class="form-group">
+            <div class="form-label-row"><span class="form-label">💵 Stablecoin Cash (USDT)</span><span class="form-value" id="val-usdt">20%</span></div>
+            <input type="range" id="sl-usdt" min="0" max="90" step="1" value="20" oninput="onAllocSlider('USDT', this.value)" />
+          </div>
+
+          <hr style="border:none; border-top:1px solid var(--card-border); margin:16px 0;" />
+
+          <div class="form-group">
+            <div class="form-label-row">
+              <span class="form-label">Rebalance Threshold (ระยะเบี่ยงเบนที่สั่งเทรด)</span>
+              <span class="form-value" id="val-threshold">3.0%</span>
+            </div>
+            <input type="range" id="sl-threshold" min="1.0" max="12.0" step="0.5" value="3.0" oninput="document.getElementById('val-threshold').textContent = parseFloat(this.value).toFixed(1) + '%'" />
+          </div>
+
+          <div class="grid-2" style="gap:10px; margin-bottom:14px;">
+            <div>
+              <label class="form-label">Trading Fee (%)</label>
+              <input class="input-field mono" type="number" id="in-fee" step="0.01" min="0" max="1" value="0.10" />
+            </div>
+            <div>
+              <label class="form-label">Slippage (%)</label>
+              <input class="input-field mono" type="number" id="in-slippage" step="0.01" min="0" max="1" value="0.05" />
+            </div>
+          </div>
+
+          <!-- Top Comment Request Toggles -->
+          <div class="toggle-row">
+            <div class="toggle-info">
+              <strong>🛡️ EMA 200 Trend Filter (เกราะป้องกันตลาดขาลง)</strong>
+              <span>หาก BTC ต่ำกว่า EMA 200 จะย้ายพอร์ตไปถือ USDT <span id="val-def-usdt" class="mono">65%</span></span>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="tg-ema200" checked />
+              <span class="slider-round"></span>
+            </label>
+          </div>
+
+          <div class="toggle-row">
+            <div class="toggle-info">
+              <strong>📉 Trailing Stop Protection (ตัดขาดทุนตามจุดสูงสุด)</strong>
+              <span>ลดสัดส่วนเมื่อราคาร่วงจากจุดสูงสุดเกิน <span class="mono" id="lbl-ts-pct">8.0%</span></span>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="tg-trailing" checked />
+              <span class="slider-round"></span>
+            </label>
+          </div>
+
+          <div class="toggle-row">
+            <div class="toggle-info">
+              <strong>💰 Partial Take-Profit (แบ่งขายล็อกกำไร)</strong>
+              <span>ขายบางส่วนเข้า USDT เมื่อเหรียญบวกเกิน <span class="mono" id="lbl-tp-pct">+15.0%</span></span>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="tg-partial-tp" checked />
+              <span class="slider-round"></span>
+            </label>
+          </div>
+
+          <button class="btn btn-primary" style="width:100%; margin-top:8px;" onclick="saveBotConfig()">
+            💾 บันทึกกลยุทธ์และอัปเดตบอท (Save Config)
+          </button>
+        </div>
+
+        <!-- Right: Live Equity Mini-Chart, Positions Table & Live Activity Feed -->
+        <div class="col-7" style="display:flex; flex-direction:column; gap:18px;">
+          <div class="bento-card" style="margin-bottom:0;">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">Live Paper Equity vs. Buy &amp; Hold</h2>
+                <p class="card-desc">เวลาจำลอง: <span id="live-sim-time" class="mono">--</span> | BTC EMA200: <span id="live-ema-info" class="mono">--</span></p>
+              </div>
+              <div style="display:flex; gap:8px; align-items:center;">
+                <span class="pill pill-blue mono" id="live-drift-pill">Max Drift: 0.0%</span>
+                <span class="pill pill-emerald mono" id="live-eq-pill">$10,000.00</span>
+              </div>
+            </div>
+            <div id="chart-live-equity" class="chart-box compact"></div>
+          </div>
+
+          <div class="bento-card" style="margin-bottom:0;">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">พอร์ตปัจจุบัน (Live Portfolio Positions)</h2>
+                <p class="card-desc">เทียบสัดส่วนจริงกับเป้าหมาย (Effective Target จะปรับอัตโนมัติเมื่อเกราะ EMA 200 ทำงาน)</p>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>สินทรัพย์</th>
+                    <th class="num-right">จำนวนถือ</th>
+                    <th class="num-right">ราคาล่าสุด</th>
+                    <th class="num-right">มูลค่า (USD)</th>
+                    <th class="num-right">สัดส่วนจริง / เป้า</th>
+                    <th class="num-right">Drift</th>
+                  </tr>
+                </thead>
+                <tbody id="positions-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="bento-card" style="margin-bottom:0;">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">Live Activity &amp; Rebalance Feed</h2>
+                <p class="card-desc">ทุกคำสั่งซื้อ-ขายและการทำงานของเกราะป้องกันจะแสดงแบบเรียลไทม์ที่นี่</p>
+              </div>
+              <span class="pill pill-slate mono" id="live-trade-count">0 Rebalances</span>
+            </div>
+            <div class="activity-list" id="activity-feed"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================
+         TAB 3: BACKTEST LAB
+         ================================================================ -->
+    <section id="tab-backtest" class="tab-panel">
+      <div class="bento-card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">🧪 Strategy Backtest Lab — ทดสอบกลยุทธ์ย้อนหลัง</h2>
+            <p class="card-desc">เลือกช่วงสภาวะตลาดหรือดึงแท่งเทียนจริงจาก Binance แล้ววัดผลเทียบ Buy &amp; Hold, DCA และ StupidBot V2</p>
+          </div>
+          <span class="pill pill-blue" id="bt-source-badge">Dataset: 180-Day Multi-Regime</span>
+        </div>
+
+        <div class="backtest-controls">
+          <div>
+            <label class="form-label">ช่วงตลาด (Market Regime)</label>
+            <select class="select-field" id="bt-regime">
+              <option value="all">ทั้งหมด 180 วัน (Bull + Sideways + Bear)</option>
+              <option value="bull">ตลาดขาขึ้น (Bull Market 60 วัน)</option>
+              <option value="sideways">ตลาดไซด์เวย์ (Sideways Chop 60 วัน)</option>
+              <option value="bear">ตลาดขาลง &amp; ฟื้นตัว (Bear 60 วัน)</option>
+              <option value="live_binance">ข้อมูลจริงล่าสุดจาก Binance (500 ชม.)</option>
+            </select>
+          </div>
+          <div>
+            <label class="form-label">เงินทุนเริ่มต้น (USD)</label>
+            <input class="input-field mono" type="number" id="bt-capital" value="10000" min="100" step="500" />
+          </div>
+          <div>
+            <label class="form-label">Threshold (%)</label>
+            <input class="input-field mono" type="number" id="bt-threshold" value="3.0" min="0.5" max="20" step="0.5" />
+          </div>
+          <div>
+            <label class="form-label">Trading Fee (%)</label>
+            <input class="input-field mono" type="number" id="bt-fee" value="0.10" min="0" max="1" step="0.01" />
+          </div>
+          <div>
+            <label class="form-label">ตัวกรองป้องกัน (Shields)</label>
+            <div class="shield-checks">
+              <label><input type="checkbox" id="bt-ema200" checked /> EMA200</label>
+              <label><input type="checkbox" id="bt-ts" checked /> TrailStop</label>
+              <label><input type="checkbox" id="bt-tp" checked /> PartialTP</label>
+            </div>
+          </div>
+          <div>
+            <button class="btn btn-primary" style="width:100%;" id="btn-run-bt" onclick="runBacktestLab()">
+              🚀 รัน Backtest
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 4 Strategy Comparison Cards -->
+      <div class="compare-grid" id="bt-compare-grid"></div>
+
+      <!-- Backtest Charts -->
+      <div class="grid-12">
+        <div class="bento-card col-8">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Backtest Equity Curve &amp; Drawdown Comparison</h2>
+              <p class="card-desc">เปรียบเทียบทุกกลยุทธ์บนชุดข้อมูลเดียวกันเป๊ะๆ</p>
+            </div>
+          </div>
+          <div id="chart-bt-equity" class="chart-box"></div>
+        </div>
+        <div class="bento-card col-4">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Monthly Returns (%)</h2>
+              <p class="card-desc">ผลตอบแทนรายเดือน: StupidBot V2 vs. Buy &amp; Hold</p>
+            </div>
+          </div>
+          <div id="chart-bt-monthly" class="chart-box"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================
+         TAB 4: TRADE AUDIT & CSV EXPORT
+         ================================================================ -->
+    <section id="tab-trades" class="tab-panel">
+      <div class="bento-card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">📋 Trade Audit Log &amp; Export (ประวัติการเทรดทั้งหมด)</h2>
+            <p class="card-desc">บันทึกทุกออเดอร์ลงฐานข้อมูล SQLite ค้นหา กรองตามเหรียญ/ฝั่งซื้อขาย และส่งออกเป็น CSV ได้ในคลิกเดียว</p>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <span class="pill pill-blue mono" id="audit-count-pill">0 รายการ</span>
+            <span class="pill pill-emerald mono" id="audit-vol-pill">Volume $0</span>
+            <span class="pill pill-amber mono" id="audit-fee-pill">Fees $0</span>
+          </div>
+        </div>
+
+        <div class="filter-bar">
+          <div class="filter-left">
+            <input class="input-field" style="max-width:260px;" type="text" id="filter-search" placeholder="🔍 ค้นหาเหตุผล, เหรียญ, เวลา..." oninput="loadTrades()" />
+            <select class="select-field" style="max-width:150px;" id="filter-symbol" onchange="loadTrades()">
+              <option value="ALL">ทุกเหรียญ (All)</option>
+              <option value="BTC">BTC</option>
+              <option value="ETH">ETH</option>
+              <option value="SOL">SOL</option>
+            </select>
+            <select class="select-field" style="max-width:150px;" id="filter-side" onchange="loadTrades()">
+              <option value="ALL">ทุกฝั่ง (All)</option>
+              <option value="BUY">BUY (ซื้อ)</option>
+              <option value="SELL">SELL (ขาย)</option>
+            </select>
+            <button class="btn btn-outline btn-sm" onclick="loadTrades()">🔄 รีเฟรช</button>
+          </div>
+
+          <a class="btn btn-emerald" id="btn-export-csv" href="/api/trades/export.csv" download>
+            ⬇️ ส่งออก CSV (Export)
+          </a>
+        </div>
+
+        <div class="table-wrap" style="max-height:520px; overflow-y:auto;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>เวลา (UTC)</th>
+                <th>เหรียญ</th>
+                <th>ฝั่ง</th>
+                <th class="num-right">จำนวน</th>
+                <th class="num-right">ราคา (USD)</th>
+                <th class="num-right">มูลค่า (USD)</th>
+                <th class="num-right">ค่าฟี</th>
+                <th>เหตุผล (Reason)</th>
+                <th class="num-right">พอร์ตหลังเทรด</th>
+              </tr>
+            </thead>
+            <tbody id="trades-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================
+         TAB 5: SETTINGS & ALERTS (NO MORE NOTEPAD config.ini!)
+         ================================================================ -->
+    <section id="tab-settings" class="tab-panel">
+      <div class="hero-bar">
+        <div class="hero-left">
+          <h1>
+            ⚙️ Settings &amp; Alerts — ลาก่อน Notepad config.ini!
+            <span class="hero-badge">Local .env Secure Storage</span>
+          </h1>
+          <p class="hero-subtitle">
+            ตั้งค่า Exchange API และแจ้งเตือน Telegram / Discord ผ่านหน้าเว็บได้เลย คีย์ลับทั้งหมดเก็บไว้ในเครื่องคุณเท่านั้น (.env) ไม่ส่งออกภายนอก
+          </p>
+        </div>
+        <span class="pill pill-emerald">🔒 Dry-Run Safety Lock เปิดเป็นค่าเริ่มต้น</span>
+      </div>
+
+      <!-- Safe Mode Cards -->
+      <div class="mode-grid">
+        <div class="mode-card selected" id="mode-paper" onclick="selectExchangeMode('paper')">
+          <h4>🧪 Paper Trading (ค่าเริ่มต้น)</h4>
+          <p>จำลองเทรดฟรี ปลอดภัย 100% ไม่ต้องใส่ API Key เหมาะสำหรับมือใหม่และทดสอบกลยุทธ์</p>
+        </div>
+        <div class="mode-card" id="mode-bitkub_dry_run" onclick="selectExchangeMode('bitkub_dry_run')">
+          <h4>🇹🇭 Bitkub V3 (Dry-Run Safe Lock)</h4>
+          <p>โครงสร้างเชื่อมต่อ Bitkub Spot V3 (HMAC-SHA256) ล็อกโหมดทดสอบไม่ส่งออเดอร์เงินจริงโดยไม่ได้ตั้งใจ</p>
+        </div>
+        <div class="mode-card" id="mode-binance_dry_run" onclick="selectExchangeMode('binance_dry_run')">
+          <h4>🌐 Binance Spot (Dry-Run Safe Lock)</h4>
+          <p>โครงสร้างเชื่อมต่อ Binance Spot V3 ใช้ /api/v3/order/test เป็นค่าเริ่มต้นเพื่อความปลอดภัยสูงสุด</p>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <!-- Exchange API Credentials Card -->
+        <div class="bento-card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">🔑 Exchange API Keys (บันทึกเฉพาะใน .env เครื่องคุณ)</h2>
+              <p class="card-desc">เว้นว่างไว้ได้หากใช้งาน Paper Trading Mode — แนะนำเปิดเฉพาะสิทธิ์ Spot Read/Trade และห้ามเปิดสิทธิ์ถอนเงิน (Withdraw)</p>
+            </div>
+          </div>
+
+          <div class="toggle-row">
+            <div class="toggle-info">
+              <strong>🔒 Strict Dry-Run Safety Lock</strong>
+              <span>บังคับจำลองคำสั่งซื้อขายเสมอ ป้องกันบอทส่งออเดอร์เงินจริงโดยไม่ตั้งใจ</span>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="set-dry-run" checked />
+              <span class="slider-round"></span>
+            </label>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Bitkub API Key <span id="status-bk-key" class="pill pill-slate">ยังไม่ได้ตั้งค่า</span></label>
+            <input class="input-field mono" type="password" id="set-bk-key" placeholder="กรอก Bitkub API Key (ถ้าต้องการทดสอบ)" autocomplete="off" />
+          </div>
+          <div class="form-group">
+            <label class="form-label">Bitkub API Secret</label>
+            <input class="input-field mono" type="password" id="set-bk-secret" placeholder="กรอก Bitkub API Secret" autocomplete="off" />
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Binance API Key <span id="status-bn-key" class="pill pill-slate">ยังไม่ได้ตั้งค่า</span></label>
+            <input class="input-field mono" type="password" id="set-bn-key" placeholder="กรอก Binance API Key (ถ้าต้องการทดสอบ)" autocomplete="off" />
+          </div>
+          <div class="form-group">
+            <label class="form-label">Binance API Secret</label>
+            <input class="input-field mono" type="password" id="set-bn-secret" placeholder="กรอก Binance API Secret" autocomplete="off" />
+          </div>
+
+          <button class="btn btn-primary" style="width:100%;" onclick="saveSettings()">
+            💾 บันทึกการตั้งค่าทั้งหมด (Save to Local .env)
+          </button>
+        </div>
+
+        <!-- Alerts & Webhooks Card -->
+        <div class="bento-card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">🔔 Telegram / Discord / Webhook Alerts</h2>
+              <p class="card-desc">รับแจ้งเตือนทุกครั้งที่บอทรีบาลานซ์หรือเกราะ EMA 200 ทำงาน พร้อมปุ่มทดสอบทันที</p>
+            </div>
+          </div>
+
+          <div class="toggle-row">
+            <div class="toggle-info">
+              <strong>✈️ Telegram Bot Notification</strong>
+              <span>ส่งแจ้งเตือนเข้าแชท Telegram ผ่าน Bot API</span>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="set-tg-en" />
+              <span class="slider-round"></span>
+            </label>
+          </div>
+
+          <div class="grid-2" style="gap:10px; margin-bottom:12px;">
+            <div>
+              <label class="form-label">Telegram Bot Token</label>
+              <input class="input-field mono" type="password" id="set-tg-token" placeholder="123456:ABC-DEF..." autocomplete="off" />
+            </div>
+            <div>
+              <label class="form-label">Telegram Chat ID</label>
+              <input class="input-field mono" type="text" id="set-tg-chat" placeholder="เช่น 987654321" />
+            </div>
+          </div>
+
+          <div class="toggle-row">
+            <div class="toggle-info">
+              <strong>💬 Discord Webhook</strong>
+              <span>ส่ง Embed Card สวยๆ เข้าห้อง Discord ของคุณ</span>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="set-dc-en" />
+              <span class="slider-round"></span>
+            </label>
+          </div>
+          <div class="form-group">
+            <input class="input-field mono" type="password" id="set-dc-url" placeholder="https://discord.com/api/webhooks/..." autocomplete="off" />
+          </div>
+
+          <div class="toggle-row">
+            <div class="toggle-info">
+              <strong>🔗 Generic JSON Webhook (n8n / Line Relay)</strong>
+              <span>ส่ง JSON payload ไปยัง Endpoint อัตโนมัติของคุณ</span>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="set-wh-en" />
+              <span class="slider-round"></span>
+            </label>
+          </div>
+          <div class="form-group">
+            <input class="input-field mono" type="text" id="set-wh-url" placeholder="https://your-webhook-endpoint.example/notify" />
+          </div>
+
+          <div style="display:flex; gap:10px; flex-wrap:wrap;">
+            <button class="btn btn-outline" style="flex:1;" onclick="testNotify(true)">
+              👁️ ทดสอบพรีวิว (Dry-Run Preview)
+            </button>
+            <button class="btn btn-emerald" style="flex:1;" onclick="testNotify(false)">
+              📨 ส่งแจ้งเตือนจริง (Test Live)
+            </button>
+          </div>
+
+          <div id="notify-preview-box" class="preview-box" style="display:none;"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Crisp Light Branded Footer -->
+  <footer class="site-footer">
+    <div class="footer-brand">
+      <img class="footer-mascot" src="/brand/stupidbot-logo.svg" alt="StupidBot Mascot" />
+      <div>
+        <strong style="color:var(--navy); font-size:13.5px;">Powered by Stupid Bot Channel (@nutthawut10)</strong>
+        <div class="footer-disclaimer">
+          บอทเพื่อการศึกษาและการทดสอบกลยุทธ์ — เริ่มต้นในโหมด Paper Trading ปลอดภัย 100% | ไม่ใช่คำแนะนำการลงทุน
+        </div>
+      </div>
+    </div>
+    <div class="footer-links">
+      <a href="https://www.youtube.com/@nutthawut10" target="_blank" rel="noopener">▶ YouTube @nutthawut10</a>
+      <a href="https://github.com/nutthawut10/stupidbot-rebalancer-v2" target="_blank" rel="noopener">⭐ GitHub Open-Source</a>
+      <a href="#" onclick="openAboutModal(); return false;">MIT License</a>
+    </div>
+  </footer>
+
+  <!-- Toast Stack -->
+  <div class="toast-stack" id="toast-stack"></div>
+
+  <!-- About Stupid Bot Channel Modal -->
+  <div class="modal-backdrop" id="about-modal" onclick="if(event.target===this) closeAboutModal();">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div style="display:flex; align-items:center; gap:12px;">
+          <img src="/brand/stupidbot-logo.svg" alt="Stupid Bot" style="width:44px; height:44px;" />
+          <div>
+            <h3 style="font-size:17px;">StupidBot Studio — V2</h3>
+            <span style="font-size:12px; color:var(--text-muted);">Open-Source Smart Rebalancing Bot</span>
+          </div>
+        </div>
+        <button class="btn-ghost" onclick="closeAboutModal()">✕ ปิด</button>
+      </div>
+      <p style="margin:0 0 12px; font-size:13.5px; color:var(--text-body);">
+        สร้างขึ้นเพื่อเพื่อนๆ สายเลือด Crypto ชาว <strong>Stupid Bot Channel (@nutthawut10)</strong> — ทำตามสัญญาตั้งแต่วันแรกที่เปิดช่อง ด้วยการเปิด Source Code ให้หมด 100% บน GitHub ไม่ต้องโหลดไฟล์ .exe เสี่ยง AntiVirus และไม่ต้องแก้ Notepad config.ini อีกต่อไป!
+      </p>
+      <div style="background:#F8FAFC; border:1px solid var(--card-border); border-radius:12px; padding:12px 14px; margin-bottom:14px; font-size:12.5px;">
+        <strong>✨ ความสามารถหลัก V2:</strong>
+        <ul style="margin:6px 0 0 18px; padding:0;">
+          <li>Smart Rebalancing Engine + EMA 200 Defensive Trend Filter</li>
+          <li>Trailing Stop &amp; Partial Take-Profit อัตโนมัติ</li>
+          <li>Backtest Lab เทียบ Buy &amp; Hold, DCA, และ StupidBot V2 ครบ 5 กราฟ</li>
+          <li>เก็บสถานะลง SQLite รีสตาร์ทไม่หาย + แจ้งเตือน Telegram / Discord</li>
+        </ul>
+      </div>
+      <p style="margin:0 0 16px; font-size:12px; color:var(--text-muted);">
+        ⚠️ คำเตือน: โปรแกรมนี้จัดทำขึ้นเพื่อการศึกษาและทดสอบกลยุทธ์เท่านั้น เริ่มต้นในโหมด Paper Trading ปลอดภัย 100% การลงทุนในสินทรัพย์ดิจิทัลมีความเสี่ยง โปรดศึกษาข้อมูลก่อนตัดสินใจลงทุน
+      </p>
+      <div style="display:flex; gap:10px; justify-content:flex-end;">
+        <a class="btn btn-outline" href="https://www.youtube.com/@nutthawut10" target="_blank" rel="noopener">▶ YouTube Channel</a>
+        <a class="btn btn-primary" href="https://github.com/nutthawut10/stupidbot-rebalancer-v2" target="_blank" rel="noopener">⭐ Star on GitHub</a>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

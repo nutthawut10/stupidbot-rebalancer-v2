@@ -1,0 +1,222 @@
+{
+  "brand": {
+    "name": "StupidBot Studio",
+    "channel": "Stupid Bot",
+    "handle": "@nutthawut10",
+    "product": "Smart Rebalancing Bot V2",
+    "tagline_en": "Open-Source Smart Crypto Rebalancing Studio",
+    "tagline_th": "บอทโง่ตามชื่อช่อง แค่ขยันเฝ้าให้ 24 ชม.",
+    "theme": "clean-bright-light",
+    "darkModeAllowed": false,
+    "version": "2.0.0"
+  },
+  "colors": {
+    "canvas": {
+      "bg": "#F8FAFC",
+      "dotGrid": "#CBD5E1",
+      "dotGridOpacity": 0.25,
+      "dotGridSizePx": 24,
+      "subtleBg": "#F1F5F9"
+    },
+    "surface": {
+      "card": "#FFFFFF",
+      "elevated": "#FFFFFF",
+      "glass": "rgba(255, 255, 255, 0.90)",
+      "border": "#E2E8F0",
+      "borderStrong": "#CBD5E1",
+      "divider": "#F1F5F9"
+    },
+    "text": {
+      "primary": "#0F172A",
+      "secondary": "#475569",
+      "muted": "#64748B",
+      "inverse": "#FFFFFF"
+    },
+    "brand": {
+      "navy": "#0B3954",
+      "navyLight": "#144E70",
+      "sky": "#38BDF8",
+      "skySoft": "#8AD0FA",
+      "skyTint": "#F0F9FF",
+      "primaryBlue": "#2563EB",
+      "primaryBlueHover": "#1D4ED8",
+      "primaryBlueTint": "#EFF6FF",
+      "antennaRed": "#EF4444"
+    },
+    "semantic": {
+      "success": "#10B981",
+      "successDark": "#059669",
+      "successTint": "#ECFDF5",
+      "warning": "#F59E0B",
+      "warningDark": "#D97706",
+      "warningTint": "#FFFBEB",
+      "danger": "#EF4444",
+      "dangerDark": "#DC2626",
+      "dangerTint": "#FEF2F2",
+      "info": "#2563EB",
+      "infoTint": "#EFF6FF"
+    },
+    "charts": {
+      "categorical": [
+        "#2563EB",
+        "#10B981",
+        "#38BDF8",
+        "#F59E0B",
+        "#0B3954",
+        "#8B5CF6",
+        "#EF4444"
+      ],
+      "allocation": {
+        "BTC": "#2563EB",
+        "ETH": "#38BDF8",
+        "SOL": "#F59E0B",
+        "USDT": "#10B981",
+        "BNB": "#0B3954",
+        "OTHER": "#94A3B8"
+      },
+      "attribution": {
+        "marketTrend": "#2563EB",
+        "rebalanceAlpha": "#10B981",
+        "emaProtection": "#38BDF8",
+        "feesAndSlippage": "#EF4444"
+      },
+      "heatmapScale": [
+        "#F1F5F9",
+        "#DBEAFE",
+        "#93C5FD",
+        "#38BDF8",
+        "#10B981",
+        "#059669"
+      ],
+      "benchmark": {
+        "stupidBotV2": "#10B981",
+        "dca": "#2563EB",
+        "buyAndHold": "#94A3B8",
+        "drawdown": "#EF4444"
+      },
+      "gridLine": "#E2E8F0",
+      "axisText": "#64748B",
+      "tooltipBg": "#FFFFFF",
+      "tooltipBorder": "#E2E8F0"
+    }
+  },
+  "typography": {
+    "primaryFont": "Prompt",
+    "fontFamily": {
+      "sans": "'Prompt', 'IBM Plex Sans Thai', 'Inter', sans-serif",
+      "display": "'Prompt', 'IBM Plex Sans Thai', 'Inter', sans-serif",
+      "heading": "'Prompt', 'IBM Plex Sans Thai', 'Inter', sans-serif",
+      "body": "'Prompt', 'IBM Plex Sans Thai', 'Inter', sans-serif",
+      "mono": "'JetBrains Mono', 'Prompt', monospace"
+    },
+    "googleFontsUrl": "https://fonts.googleapis.com/css2?family=Prompt:wght@400;500;600;700;800;900&family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap",
+    "localPromptFonts": {
+      "baseDir": "../../mae-arun-plant-c-animation/assets/fonts",
+      "400": "Prompt-Regular.ttf",
+      "500": "Prompt-Medium.ttf",
+      "600": "Prompt-SemiBold.ttf",
+      "700": "Prompt-Bold.ttf",
+      "800": "Prompt-ExtraBold.ttf",
+      "900": "Prompt-Black.ttf"
+    },
+    "scale": {
+      "xs": "12px",
+      "sm": "14px",
+      "base": "16px",
+      "lg": "18px",
+      "xl": "20px",
+      "2xl": "24px",
+      "3xl": "30px",
+      "4xl": "36px",
+      "5xl": "48px"
+    },
+    "tvScale": {
+      "headlineMin": "56px",
+      "headline": "64px",
+      "headlineMax": "76px",
+      "kpiMin": "56px",
+      "kpi": "64px",
+      "kpiMax": "72px",
+      "subtitleMin": "46px",
+      "subtitle": "50px",
+      "subtitleMax": "54px",
+      "cardBodyMin": "28px",
+      "cardBody": "30px",
+      "cardBodyMax": "34px",
+      "chartLabelMin": "22px",
+      "chartLabel": "24px",
+      "chartLabelMax": "26px",
+      "meta": "20px"
+    },
+    "weights": {
+      "regular": 400,
+      "medium": 500,
+      "semibold": 600,
+      "bold": 700,
+      "extrabold": 800,
+      "black": 900
+    }
+  },
+  "videoLayout": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 30,
+    "safe_margin_x": 96,
+    "safe_margin_y": 54,
+    "safeMarginPercent": 5,
+    "titleSafeBounds": {
+      "left": 96,
+      "right": 1824,
+      "top": 54,
+      "bottom": 1026,
+      "width": 1728,
+      "height": 972
+    },
+    "thumbnail": {
+      "width": 1280,
+      "height": 720,
+      "safeMarginX": 56,
+      "safeMarginY": 44,
+      "youtubeDurationBadgeZone": {
+        "corner": "bottom-right",
+        "width": 176,
+        "height": 68
+      }
+    }
+  },
+  "radii": {
+    "sm": "8px",
+    "md": "12px",
+    "lg": "16px",
+    "xl": "20px",
+    "2xl": "24px",
+    "pill": "9999px"
+  },
+  "shadows": {
+    "card": "0 10px 30px rgba(15, 23, 42, 0.07)",
+    "cardHover": "0 16px 40px rgba(15, 23, 42, 0.10)",
+    "floating": "0 20px 50px rgba(15, 23, 42, 0.12)",
+    "watermark": "0 6px 20px rgba(15, 23, 42, 0.10)",
+    "pill": "0 4px 12px rgba(37, 99, 235, 0.18)"
+  },
+  "spacing": {
+    "xs": "4px",
+    "sm": "8px",
+    "md": "16px",
+    "lg": "24px",
+    "xl": "32px",
+    "2xl": "48px"
+  },
+  "assets": {
+    "logoSvg": "brand/stupidbot-logo.svg",
+    "logoPng": "brand/stupidbot-logo.png",
+    "logoHorizontalSvg": "brand/logo-horizontal.svg",
+    "faviconSvg": "brand/favicon.svg",
+    "watermarkPng": "brand/watermark-top-right.png",
+    "nanoThumbBg": "brand/nano_thumb_bg.png",
+    "nanoShannonVisual": "../stupidbot-video-studio/templates/nano_shannon_visual.png",
+    "nanoOpensourceVisual": "../stupidbot-video-studio/templates/nano_opensource_visual.png",
+    "thumbnailHtml": "brand/thumbnail_16x9.html",
+    "thumbnailPng": "brand/thumbnail_16x9.png"
+  }
+}

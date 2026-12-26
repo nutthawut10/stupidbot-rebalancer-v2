@@ -1,0 +1,133 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <defs>
+    <!-- Head subtle cel shading clip -->
+    <clipPath id="headClip">
+      <rect x="148" y="106" width="216" height="122" rx="61" />
+    </clipPath>
+    <!-- Torso subtle cel shading clip -->
+    <clipPath id="torsoClip">
+      <rect x="132" y="274" width="248" height="180" rx="22" />
+    </clipPath>
+    <!-- Left shoulder clip -->
+    <clipPath id="leftShoulderClip">
+      <path d="M 132 288 H 100 C 71 288 52 308 52 332 C 52 356 71 376 100 376 H 132 Z" />
+    </clipPath>
+    <!-- Right shoulder clip -->
+    <clipPath id="rightShoulderClip">
+      <path d="M 380 288 H 412 C 441 288 460 308 460 332 C 460 356 441 376 412 376 H 380 Z" />
+    </clipPath>
+    <!-- Subtle linear gradients for polished modern vector feel -->
+    <linearGradient id="headGrad" x1="148" y1="106" x2="364" y2="228" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F8FAFC" />
+      <stop offset="100%" stop-color="#E6F0F8" />
+    </linearGradient>
+    <linearGradient id="torsoGrad" x1="132" y1="274" x2="380" y2="454" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#93D4FC" />
+      <stop offset="100%" stop-color="#69B9F2" />
+    </linearGradient>
+    <linearGradient id="eyeGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#38BDF8" />
+      <stop offset="100%" stop-color="#0284C7" />
+    </linearGradient>
+    <linearGradient id="metalGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#6B859E" />
+      <stop offset="100%" stop-color="#4B667F" />
+    </linearGradient>
+  </defs>
+
+  <!-- ==================== ANTENNA ==================== -->
+  <!-- Antenna stem -->
+  <line x1="256" y1="62" x2="256" y2="108" stroke="#0B3954" stroke-width="16" stroke-linecap="round" />
+  <!-- Antenna ball (thick navy outline + bright coral-red center) -->
+  <circle cx="256" cy="44" r="20" fill="#EF4444" stroke="#0B3954" stroke-width="15" />
+  <!-- Subtle glossy highlight dot on antenna tip -->
+  <circle cx="251" cy="39" r="3.5" fill="#FCA5A5" opacity="0.85" />
+
+  <!-- ==================== NECK ==================== -->
+  <rect x="230" y="224" width="52" height="54" fill="url(#metalGrad)" stroke="#0B3954" stroke-width="16" stroke-linejoin="round" />
+  <!-- Neck left shadow stripe -->
+  <rect x="238" y="230" width="12" height="42" fill="#3B536A" opacity="0.45" />
+
+  <!-- ==================== LEFT ARM & CLAW ==================== -->
+  <!-- Left arm shaft -->
+  <rect x="66" y="366" width="46" height="86" fill="url(#metalGrad)" stroke="#0B3954" stroke-width="16" stroke-linejoin="round" />
+  <rect x="74" y="372" width="12" height="74" fill="#3B536A" opacity="0.4" />
+  <!-- Left claw (cute downward-facing open C-pincer) -->
+  <path d="M 55 486 C 55 462 70 448 89 448 C 108 448 123 462 123 486"
+        stroke="#0B3954" stroke-width="16" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+  <!-- Left shoulder dome -->
+  <g clip-path="url(#leftShoulderClip)">
+    <path d="M 132 288 H 100 C 71 288 52 308 52 332 C 52 356 71 376 100 376 H 132 Z" fill="url(#metalGrad)" />
+    <!-- Subtle bottom shadow -->
+    <path d="M 48 346 H 136 V 382 H 48 Z" fill="#3B536A" opacity="0.38" />
+    <!-- Top highlight -->
+    <path d="M 86 296 C 72 300 64 310 62 322" stroke="#9BB4CA" stroke-width="6" stroke-linecap="round" opacity="0.6" />
+  </g>
+  <path d="M 132 288 H 100 C 71 288 52 308 52 332 C 52 356 71 376 100 376 H 132 Z"
+        stroke="#0B3954" stroke-width="16" stroke-linejoin="round" fill="none" />
+
+  <!-- ==================== RIGHT ARM & CLAW ==================== -->
+  <!-- Right arm shaft -->
+  <rect x="400" y="366" width="46" height="86" fill="url(#metalGrad)" stroke="#0B3954" stroke-width="16" stroke-linejoin="round" />
+  <rect x="408" y="372" width="12" height="74" fill="#3B536A" opacity="0.4" />
+  <!-- Right claw -->
+  <path d="M 389 486 C 389 462 404 448 423 448 C 442 448 457 462 457 486"
+        stroke="#0B3954" stroke-width="16" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+  <!-- Right shoulder dome -->
+  <g clip-path="url(#rightShoulderClip)">
+    <path d="M 380 288 H 412 C 441 288 460 308 460 332 C 460 356 441 376 412 376 H 380 Z" fill="url(#metalGrad)" />
+    <!-- Subtle bottom shadow -->
+    <path d="M 376 346 H 464 V 382 H 376 Z" fill="#3B536A" opacity="0.38" />
+    <!-- Top highlight -->
+    <path d="M 426 296 C 440 300 448 310 450 322" stroke="#9BB4CA" stroke-width="6" stroke-linecap="round" opacity="0.6" />
+  </g>
+  <path d="M 380 288 H 412 C 441 288 460 308 460 332 C 460 356 441 376 412 376 H 380 Z"
+        stroke="#0B3954" stroke-width="16" stroke-linejoin="round" fill="none" />
+
+  <!-- ==================== TORSO ==================== -->
+  <g clip-path="url(#torsoClip)">
+    <rect x="132" y="274" width="248" height="180" rx="22" fill="url(#torsoGrad)" />
+    <!-- Signature soft cel-shading crescent on left & bottom of torso (matches avatar.jpg) -->
+    <path d="M 132 274 H 176 V 390 C 176 412 194 426 218 426 H 380 V 454 H 132 Z" fill="#52A9E8" opacity="0.45" />
+    <!-- Crisp upper-right bright highlight bar -->
+    <path d="M 164 290 H 352" stroke="#CBEBFE" stroke-width="6" stroke-linecap="round" opacity="0.7" />
+  </g>
+  <!-- Torso outline -->
+  <rect x="132" y="274" width="248" height="180" rx="22" stroke="#0B3954" stroke-width="16" stroke-linejoin="round" fill="none" />
+
+  <!-- ==================== "BOT" STAMPED VECTOR LETTERING ==================== -->
+  <!-- Crafted as pure rounded-stroke geometric vector paths so zero font dependency exists -->
+  <g stroke="#0B3954" stroke-width="14.5" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <!-- Letter B -->
+    <path d="M 176 328 V 398" />
+    <path d="M 176 328 H 197 C 208 328 214 335 214 345 C 214 355 208 361 197 361 H 176" />
+    <path d="M 176 361 H 200 C 212 361 219 369 219 380 C 219 391 212 398 200 398 H 176" />
+    <!-- Letter O (rounded pill stadium matching avatar.jpg) -->
+    <rect x="242" y="328" width="40" height="70" rx="20" />
+    <!-- Letter T -->
+    <path d="M 304 328 H 346" />
+    <path d="M 325 328 V 398" />
+  </g>
+
+  <!-- ==================== HEAD ==================== -->
+  <g clip-path="url(#headClip)">
+    <rect x="148" y="106" width="216" height="122" rx="61" fill="url(#headGrad)" />
+    <!-- Left inner cel-shadow crescent (matches avatar.jpg) -->
+    <path d="M 148 106 H 212 C 186 124 176 146 176 169 C 176 196 196 216 226 228 H 148 Z" fill="#C7D8E8" opacity="0.72" />
+    <!-- Subtle top glossy specular rim -->
+    <path d="M 204 120 H 308" stroke="#FFFFFF" stroke-width="6" stroke-linecap="round" opacity="0.9" />
+  </g>
+  <!-- Head thick navy outline -->
+  <rect x="148" y="106" width="216" height="122" rx="61" stroke="#0B3954" stroke-width="16" stroke-linejoin="round" fill="none" />
+
+  <!-- ==================== EYES ==================== -->
+  <!-- Left Eye -->
+  <circle cx="212" cy="167" r="24" fill="url(#eyeGrad)" stroke="#0B3954" stroke-width="14.5" />
+  <!-- Left Eye subtle inner highlight -->
+  <circle cx="206" cy="160" r="5.5" fill="#BAE6FD" opacity="0.92" />
+
+  <!-- Right Eye -->
+  <circle cx="300" cy="167" r="24" fill="url(#eyeGrad)" stroke="#0B3954" stroke-width="14.5" />
+  <!-- Right Eye subtle inner highlight -->
+  <circle cx="294" cy="160" r="5.5" fill="#BAE6FD" opacity="0.92" />
+</svg>

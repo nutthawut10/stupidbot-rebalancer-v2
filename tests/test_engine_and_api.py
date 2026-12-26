@@ -1,0 +1,346 @@
+"""
+Comprehensive Pytest Suite for StupidBot Studio — Smart Rebalancing Bot V2.
+
+Covers:
+  1. Smart Rebalancing math (threshold trigger, sell-before-buy, fee & slippage accounting)
+  2. EMA 200 Trend Filter Defensive Shield activation & bull reclaim restoration
+  3. Trailing Stop & Partial Take-Profit execution rules
+  4. Strategy Backtester (Buy & Hold vs DCA vs V2 vs V2+EMA200, metrics, 7x24 heatmap, 3 regimes)
+  5. SQLite state persistence across application restarts (zero state loss!)
+  6. Exchange adapters (Paper, Bitkub dry-run, Binance dry-run safety lock)
+  7. Async Notifier dry-run preview
+  8. Full FastAPI REST endpoints + CSV export + WebSocket live stream + Brand assets
+"""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.database import Database
+from app.main import create_app
+from data.market_data import get_market_dataframe, get_regime_slice
+from engine.backtester import run_backtest
+from engine.notifier import AsyncNotifier, NotifierConfig
+from engine.rebalancer import (
+    RebalancerConfig,
+    calculate_max_drift_pct,
+    compute_effective_targets,
+    create_initial_portfolio,
+    evaluate_and_rebalance,
+)
+from exchanges.adapters import BinanceAdapter, BitkubAdapter, PaperExchangeAdapter
+
+
+# =====================================================================
+# 1. Core Rebalancing Math & Risk Rules
+# =====================================================================
+
+
+def test_rebalance_triggers_when_drift_exceeds_threshold():
+    cfg = RebalancerConfig(
+        initial_capital=10000.0,
+        target_allocations={"BTC": 40.0, "ETH": 25.0, "SOL": 15.0, "USDT": 20.0},
+        rebalance_threshold_pct=3.0,
+        trading_fee_pct=0.10,
+        slippage_pct=0.05,
+        ema200_filter_enabled=False,
+        trailing_stop_enabled=False,
+        partial_tp_enabled=False,
+    )
+    init_prices = {"BTC": 50000.0, "ETH": 2500.0, "SOL": 100.0, "USDT": 1.0}
+    state = create_initial_portfolio(cfg, init_prices)
+    assert pytest.approx(state.equity(init_prices), rel=1e-4) == 10000.0
+
+    # Small move (<3% drift) should NOT trigger rebalance
+    mild_prices = {"BTC": 51000.0, "ETH": 2500.0, "SOL": 100.0, "USDT": 1.0}
+    orders_mild = evaluate_and_rebalance(state, cfg, "2026-01-01T01:00:00Z", mild_prices)
+    assert orders_mild == []
+    assert state.total_rebalances == 0
+
+    # Large BTC rally (+35%) pushes BTC weight far over 40% -> triggers SELL BTC & BUY others
+    rally_prices = {"BTC": 67500.0, "ETH": 2500.0, "SOL": 100.0, "USDT": 1.0}
+    drift_before = calculate_max_drift_pct(state.weights(rally_prices), cfg.normalized_targets())
+    assert drift_before > 3.0
+
+    orders = evaluate_and_rebalance(state, cfg, "2026-01-01T02:00:00Z", rally_prices)
+    assert len(orders) >= 1
+    assert any(o.symbol == "BTC" and o.side == "SELL" for o in orders)
+    assert state.total_rebalances == 1
+    assert state.total_fees_paid > 0.0
+
+    # Drift after rebalance should collapse back below threshold
+    drift_after = calculate_max_drift_pct(state.weights(rally_prices), cfg.normalized_targets())
+    assert drift_after < 1.0
+
+
+def test_ema200_defensive_shield_shifts_to_usdt_and_restores():
+    cfg = RebalancerConfig(
+        initial_capital=10000.0,
+        target_allocations={"BTC": 40.0, "ETH": 25.0, "SOL": 15.0, "USDT": 20.0},
+        rebalance_threshold_pct=3.0,
+        ema200_filter_enabled=True,
+        defensive_usdt_pct=65.0,
+        trailing_stop_enabled=False,
+        partial_tp_enabled=False,
+    )
+    bull_prices = {"BTC": 65000.0, "ETH": 3000.0, "SOL": 150.0, "USDT": 1.0}
+    ema_bull = {"BTC": 60000.0, "ETH": 2800.0, "SOL": 140.0}
+
+    targets_bull, def_bull = compute_effective_targets(cfg, bull_prices, ema_bull)
+    assert def_bull is False
+    assert pytest.approx(targets_bull["USDT"], abs=1e-4) == 0.20
+
+    state = create_initial_portfolio(cfg, bull_prices, ema_bull)
+    assert state.defensive_mode is False
+
+    # BTC drops below EMA 200 -> Defensive Shield activates!
+    bear_prices = {"BTC": 56000.0, "ETH": 2700.0, "SOL": 130.0, "USDT": 1.0}
+    ema_bear = {"BTC": 60000.0, "ETH": 2900.0, "SOL": 142.0}
+    targets_bear, def_bear = compute_effective_targets(cfg, bear_prices, ema_bear)
+    assert def_bear is True
+    assert pytest.approx(targets_bear["USDT"], abs=1e-4) == 0.65
+
+    orders = evaluate_and_rebalance(state, cfg, "2026-01-02T00:00:00Z", bear_prices, ema_bear)
+    assert state.defensive_mode is True
+    assert len(orders) >= 1
+    assert all(o.side == "SELL" for o in orders)
+    assert state.weights(bear_prices)["USDT"] >= 0.60
+
+    # BTC reclaims EMA 200 -> Re-deploys risk assets
+    reclaim_prices = {"BTC": 62000.0, "ETH": 2950.0, "SOL": 148.0, "USDT": 1.0}
+    orders_reclaim = evaluate_and_rebalance(
+        state, cfg, "2026-01-03T00:00:00Z", reclaim_prices, ema_bear
+    )
+    assert state.defensive_mode is False
+    assert any(o.side == "BUY" for o in orders_reclaim)
+    assert state.weights(reclaim_prices)["USDT"] <= 0.25
+
+
+def test_trailing_stop_and_partial_take_profit_triggers():
+    cfg = RebalancerConfig(
+        initial_capital=10000.0,
+        rebalance_threshold_pct=50.0,  # isolate risk triggers from normal rebalance
+        ema200_filter_enabled=False,
+        trailing_stop_enabled=True,
+        trailing_stop_pct=8.0,
+        partial_tp_enabled=True,
+        partial_tp_pct=15.0,
+    )
+    p0 = {"BTC": 50000.0, "ETH": 3000.0, "SOL": 100.0, "USDT": 1.0}
+    state = create_initial_portfolio(cfg, p0)
+
+    # SOL surges +20% -> Partial Take-Profit must fire
+    p_tp = {"BTC": 50000.0, "ETH": 3000.0, "SOL": 120.0, "USDT": 1.0}
+    tp_orders = evaluate_and_rebalance(state, cfg, "2026-01-01T05:00:00Z", p_tp)
+    assert any(o.symbol == "SOL" and "Partial Take-Profit" in o.reason for o in tp_orders)
+    assert state.partial_tp_hits == 1
+
+    # ETH peaks at 3300 then drops -10% to 2970 -> Trailing Stop must fire
+    p_peak = {"BTC": 50000.0, "ETH": 3300.0, "SOL": 120.0, "USDT": 1.0}
+    evaluate_and_rebalance(state, cfg, "2026-01-01T06:00:00Z", p_peak)
+    p_drop = {"BTC": 50000.0, "ETH": 2970.0, "SOL": 120.0, "USDT": 1.0}
+    ts_orders = evaluate_and_rebalance(state, cfg, "2026-01-01T07:00:00Z", p_drop)
+    assert any(o.symbol == "ETH" and "Trailing Stop" in o.reason for o in ts_orders)
+    assert state.trailing_stop_hits >= 1
+
+
+# =====================================================================
+# 2. Backtest Engine, Benchmark Metrics & 7x24 Heatmap
+# =====================================================================
+
+
+def test_market_dataset_and_backtester_output_complete():
+    df = get_market_dataframe()
+    assert len(df) == 180 * 24
+    assert set(df["regime"].unique()) == {"bull", "sideways", "bear"}
+    assert len(get_regime_slice("sideways")) == 60 * 24
+
+    cfg = RebalancerConfig(initial_capital=10000.0, ema200_filter_enabled=True)
+    res = run_backtest(cfg, regime="all")
+
+    assert res["total_bars"] == 4320
+    assert "primary" in res["summary"]
+    assert "buy_and_hold" in res["summary"]
+    assert "dca" in res["summary"]
+    assert "stupidbot_v2" in res["summary"]
+    assert "stupidbot_ema200" in res["summary"]
+
+    # EMA 200 Shield should protect drawdown noticeably vs passive Buy & Hold across bear cycle
+    bh_dd = abs(res["summary"]["buy_and_hold"]["max_drawdown_pct"])
+    ema_dd = abs(res["summary"]["stupidbot_ema200"]["max_drawdown_pct"])
+    assert ema_dd < bh_dd
+
+    # Verify all 5 chart payloads are well-formed
+    assert len(res["equity_curve"]["timestamps"]) >= 100
+    assert len(res["allocation_pie"]) == 4
+    assert len(res["profit_attribution_donut"]) == 4
+    assert len(res["heatmap_7x24"]["data"]) == 7 * 24
+    assert len(res["regime_benchmarks"]) == 3
+    assert len(res["monthly_returns"]) >= 5
+
+
+# =====================================================================
+# 3. SQLite State Persistence Across Restarts
+# =====================================================================
+
+
+def test_sqlite_state_persists_across_app_restart(tmp_path: Path):
+    db_file = tmp_path / "persist_test.db"
+
+    # First lifecycle: update config, step ticks, record trades
+    app1 = create_app(db_path=db_file)
+    with TestClient(app1) as client1:
+        r_cfg = client1.put(
+            "/api/config",
+            json={
+                "initial_capital": 12000.0,
+                "target_allocations": {"BTC": 45, "ETH": 25, "SOL": 10, "USDT": 20},
+                "rebalance_threshold_pct": 2.5,
+                "check_interval_hours": 1,
+                "trading_fee_pct": 0.1,
+                "slippage_pct": 0.05,
+                "min_trade_usd": 15.0,
+                "ema200_filter_enabled": True,
+                "defensive_usdt_pct": 65.0,
+                "trailing_stop_enabled": True,
+                "trailing_stop_pct": 8.0,
+                "partial_tp_enabled": True,
+                "partial_tp_pct": 15.0,
+            },
+        )
+        assert r_cfg.status_code == 200
+
+        r_tick = client1.post("/api/bot/tick", json={"steps": 24})
+        assert r_tick.status_code == 200
+        status_before = r_tick.json()["status"]
+        saved_tick = status_before["tick_index"]
+        saved_equity = status_before["portfolio"]["equity_usd"]
+
+    # Second lifecycle (fresh FastAPI + BotRuntime pointing to same SQLite DB)
+    app2 = create_app(db_path=db_file)
+    with TestClient(app2) as client2:
+        status_after = client2.get("/api/status").json()
+        assert status_after["tick_index"] == saved_tick
+        assert status_after["portfolio"]["equity_usd"] == saved_equity
+        assert status_after["config"]["target_allocations"]["BTC"] == 45.0
+        assert status_after["config"]["rebalance_threshold_pct"] == 2.5
+
+
+# =====================================================================
+# 4. Exchange Adapters & Async Notifier
+# =====================================================================
+
+
+def test_exchange_adapters_enforce_dry_run_default():
+    paper = PaperExchangeAdapter()
+    bk = BitkubAdapter()
+    bn = BinanceAdapter()
+    assert paper.dry_run is True
+    assert bk.dry_run is True
+    assert bn.dry_run is True
+
+    bk_res = asyncio.run(bk.place_market_order("BTC", "BUY", 250.0, 62000.0))
+    bn_res = asyncio.run(bn.place_market_order("ETH", "SELL", 180.0, 3100.0))
+    assert bk_res["ok"] is True and bk_res["dry_run"] is True
+    assert bn_res["ok"] is True and bn_res["dry_run"] is True
+    assert "/api/v3/order/test" in bn_res["endpoint"]
+
+
+def test_notifier_dry_run_preview():
+    notifier = AsyncNotifier()
+    res = asyncio.run(
+        notifier.send(
+            cfg=NotifierConfig(),
+            title="Test",
+            message="Hello StupidBot",
+            dry_run=True,
+        )
+    )
+    assert res["ok"] is True
+    assert len(res["results"]) == 3
+    assert all(r["status"] == "dry_run_preview" for r in res["results"])
+
+
+# =====================================================================
+# 5. Full FastAPI REST + CSV + Brand + WebSocket Integration Tests
+# =====================================================================
+
+
+def test_all_fastapi_endpoints_end_to_end(tmp_path: Path):
+    app = create_app(db_path=tmp_path / "api_test.db")
+    with TestClient(app) as client:
+        # Root HTML & Brand assets (zero 404s!)
+        assert client.get("/").status_code == 200
+        assert client.get("/brand/logo-horizontal.svg").status_code == 200
+        assert client.get("/brand/stupidbot-logo.svg").status_code == 200
+        assert client.get("/brand/favicon.svg").status_code == 200
+        assert client.get("/favicon.ico").status_code == 200
+
+        # Health & Status
+        assert client.get("/api/health").json()["ok"] is True
+        st = client.get("/api/status").json()
+        assert st["ok"] is True
+        assert len(st["positions"]) == 4
+        # Verify Live Equity and Buy & Hold Ref are apples-to-apples anchored near $10,000
+        assert abs(st["recent_equity"][0]["bh_equity"] - 10000.0) < 1000.0
+        assert abs(st["recent_equity"][0]["equity"] - 10000.0) < 1000.0
+
+        # Invalid allocation sum rejected cleanly (422)
+        bad_cfg = client.put(
+            "/api/config",
+            json={"target_allocations": {"BTC": 50, "ETH": 50, "SOL": 50, "USDT": 0}},
+        )
+        assert bad_cfg.status_code == 422
+
+        # Bot Start / Tick / Stop / Reset
+        assert client.post("/api/bot/start", json={"speed_multiplier": 60}).json()["status"]["is_running"] is True
+        assert client.post("/api/bot/stop").json()["status"]["is_running"] is False
+        assert client.post("/api/bot/tick", json={"steps": 12}).status_code == 200
+
+        # Analytics & Backtest
+        an = client.get("/api/analytics?regime=sideways").json()
+        assert an["ok"] is True
+        assert len(an["live_allocation_pie"]) == 4
+        assert len(an["heatmap_7x24"]["data"]) == 168
+
+        bt = client.post(
+            "/api/backtest",
+            json={
+                "regime": "bear",
+                "initial_capital": 15000.0,
+                "target_allocations": {"BTC": 40, "ETH": 25, "SOL": 15, "USDT": 20},
+                "rebalance_threshold_pct": 3.0,
+                "ema200_filter_enabled": True,
+            },
+        ).json()
+        assert bt["ok"] is True
+        assert bt["initial_capital"] == 15000.0
+
+        # Trades & CSV Export
+        tr = client.get("/api/trades").json()
+        assert tr["ok"] is True
+        csv_resp = client.get("/api/trades/export.csv")
+        assert csv_resp.status_code == 200
+        assert "text/csv" in csv_resp.headers["content-type"]
+        assert "portfolio_value_after_usd" in csv_resp.text
+
+        # Settings & Dry-Run Notify Test
+        s_get = client.get("/api/settings").json()
+        assert s_get["ok"] is True
+        assert s_get["settings"]["exchange_mode"] == "paper"
+
+        n_test = client.post("/api/notify/test", json={"dry_run": True}).json()
+        assert n_test["ok"] is True
+        assert len(n_test["results"]) == 3
+
+        # WebSocket live handshake
+        with client.websocket_connect("/ws/live") as ws:
+            hello = ws.receive_json()
+            assert hello["type"] == "hello"
+            assert "status" in hello
+            ws.send_text("ping")
+            assert ws.receive_json()["type"] == "pong"
