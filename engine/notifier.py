@@ -54,14 +54,13 @@ class AsyncNotifier:
         portfolio_value: float,
         mode: str = "PAPER",
     ) -> str:
-        emoji = "🟢" if side.upper() == "BUY" else "🔴"
         ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
         return (
-            f"🤖 StupidBot Studio V2 [{mode}]\n"
-            f"{emoji} {side.upper()} {symbol} | ${quote_amount:,.2f} @ ${price:,.2f}\n"
-            f"📌 Reason: {reason}\n"
-            f"💰 Fee: ${fee:,.4f} | Portfolio: ${portfolio_value:,.2f}\n"
-            f"🕒 {ts}"
+            f"StupidBot Studio V2 [{mode}]\n"
+            f"{side.upper()} {symbol} | ${quote_amount:,.2f} @ ${price:,.2f}\n"
+            f"Reason: {reason}\n"
+            f"Fee: ${fee:,.4f} | Portfolio: ${portfolio_value:,.2f}\n"
+            f"Time: {ts}"
         )
 
     async def send(
@@ -126,8 +125,8 @@ class AsyncNotifier:
                         {
                             "title": title,
                             "description": message,
-                            "color": 0x2563EB,  # Electric Blue
-                            "footer": {"text": "Stupid Bot Channel (@nutthawut10) • Smart Rebalancing V2"},
+                            "color": 0x1E40AF,  # Deep Cobalt
+                            "footer": {"text": "Stupid Bot (@nutthawut10) · Smart Rebalancing V2"},
                             "timestamp": datetime.now(timezone.utc).isoformat(),
                         }
                     ],

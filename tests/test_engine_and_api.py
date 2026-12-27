@@ -523,3 +523,100 @@ def test_bot_reset_accounting_invariants(tmp_path: Path):
         assert st["portfolio"]["peak_equity_usd"] >= eq - 0.05
         assert st["portfolio"]["current_drawdown_pct"] <= 0.0
         assert len(st["recent_equity"]) >= 40
+
+
+def test_partial_tp_no_whipsaw_rebuy_and_cooldown_prevents_churn():
+    """Partial Take-Profit must not trigger same-bar or next-bar buy-back whipsaw."""
+    cfg = RebalancerConfig(
+        initial_capital=10000.0,
+        target_allocations={"BTC": 40.0, "ETH": 25.0, "SOL": 15.0, "USDT": 20.0},
+        rebalance_threshold_pct=3.0,
+        ema200_filter_enabled=False,
+        trailing_stop_enabled=False,
+        partial_tp_enabled=True,
+        partial_tp_pct=15.0,
+    )
+    p0 = {"BTC": 50000.0, "ETH": 3000.0, "SOL": 100.0, "USDT": 1.0}
+    state = create_initial_portfolio(cfg, p0)
+
+    # BTC surges +20% -> Partial TP trims BTC; Smart Rebalance must NOT buy BTC back on same bar
+    p_surge = {"BTC": 60000.0, "ETH": 3000.0, "SOL": 100.0, "USDT": 1.0}
+    orders = evaluate_and_rebalance(state, cfg, "2026-01-01T01:00:00Z", p_surge)
+    assert any(o.symbol == "BTC" and o.side == "SELL" and "Partial Take-Profit" in o.reason for o in orders)
+    assert not any(o.symbol == "BTC" and o.side == "BUY" for o in orders)
+    assert state.buy_cooldown_bars.get("BTC", 0) > 0
+
+    # Next bar at flat prices during cooldown -> must NOT immediately rebuy BTC or churn ETH/SOL
+    orders_next = evaluate_and_rebalance(state, cfg, "2026-01-01T02:00:00Z", p_surge)
+    assert orders_next == []
+
+
+def test_ema200_defensive_flip_preserved_with_multi_hour_check_interval():
+    """EMA200 regime shift occurring on an off-interval bar must execute on the next rebalance bar."""
+    cfg = RebalancerConfig(
+        initial_capital=10000.0,
+        rebalance_threshold_pct=20.0,  # high drift threshold so only defensive_flipped triggers
+        check_interval_hours=4,
+        ema200_filter_enabled=True,
+        defensive_usdt_pct=65.0,
+        trailing_stop_enabled=False,
+        partial_tp_enabled=False,
+    )
+    bull_p = {"BTC": 65000.0, "ETH": 3000.0, "SOL": 150.0, "USDT": 1.0}
+    ema = {"BTC": 60000.0, "ETH": 2900.0, "SOL": 140.0}
+    state = create_initial_portfolio(cfg, bull_p, ema)
+    assert state.defensive_mode is False
+
+    # Drop below EMA200 on bar where allow_rebalance=False -> must defer flip cleanly
+    bear_p = {"BTC": 57000.0, "ETH": 2850.0, "SOL": 135.0, "USDT": 1.0}
+    o_wait = evaluate_and_rebalance(state, cfg, "2026-01-01T01:00:00Z", bear_p, ema, allow_rebalance=False)
+    assert o_wait == []
+    assert state.defensive_mode is False
+
+    # On next rebalance-eligible bar -> flip triggers defensive shift to USDT
+    o_exec = evaluate_and_rebalance(state, cfg, "2026-01-01T04:00:00Z", bear_p, ema, allow_rebalance=True)
+    assert state.defensive_mode is True
+    assert len(o_exec) >= 1
+    assert all(o.side == "SELL" for o in o_exec)
+
+
+def test_speed_endpoint_exact_trade_summary_clear_chat_id_and_offline_assets(tmp_path: Path):
+    """Verify /api/bot/speed, untruncated trade summary, chat_id clearing, emoji-free alerts, and local assets."""
+    import re
+
+    env_file = tmp_path / ".env"
+    app = create_app(db_path=tmp_path / "polish_test.db", env_path=env_file)
+    with TestClient(app) as client:
+        # Local bundled Prompt font & ECharts served with 200 OK
+        assert client.get("/static/fonts/Prompt-Regular.ttf").status_code == 200
+        assert client.get("/static/fonts/Prompt-Bold.ttf").status_code == 200
+        assert client.get("/static/vendor/echarts.min.js").status_code == 200
+
+        # Persist speed while paused
+        r_spd = client.post("/api/bot/speed", json={"speed_multiplier": 60})
+        assert r_spd.status_code == 200
+        assert r_spd.json()["status"]["is_running"] is False
+        assert r_spd.json()["status"]["speed_multiplier"] == 60
+        assert client.get("/api/status").json()["speed_multiplier"] == 60
+
+        # Generate trades and verify summary is NOT truncated by limit=1
+        client.post("/api/bot/tick", json={"steps": 48})
+        all_tr = client.get("/api/trades?limit=200").json()
+        paged_tr = client.get("/api/trades?limit=1").json()
+        assert paged_tr["count"] == all_tr["count"]
+        assert paged_tr["summary"]["total_volume_usd"] == all_tr["summary"]["total_volume_usd"]
+        assert paged_tr["summary"]["total_fees_usd"] == all_tr["summary"]["total_fees_usd"]
+        if all_tr["count"] > 1:
+            assert len(paged_tr["trades"]) == 1
+
+        # Set and then clear telegram_chat_id cleanly
+        r_set = client.put("/api/settings", json={"exchange_mode": "paper", "telegram_chat_id": "123456789"})
+        assert r_set.json()["settings"]["secrets_status"]["telegram_chat_id"] == "123456789"
+        r_clr = client.put("/api/settings", json={"exchange_mode": "paper", "telegram_chat_id": ""})
+        assert r_clr.json()["settings"]["secrets_status"]["telegram_chat_id"] == ""
+
+        # Notify preview must contain zero emojis
+        n_res = client.post("/api/notify/test", json={"dry_run": True}).json()
+        emoji_re = re.compile(r"[\U0001F300-\U0001FAFF\u2600-\u27BF]")
+        assert not emoji_re.search(n_res["title"])
+        assert not emoji_re.search(n_res["message"])

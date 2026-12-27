@@ -1,28 +1,30 @@
 /* ==========================================================================
-   StupidBot Studio — Smart Rebalancing Bot V2 (Frontend App)
-   Clean & Bright Light-Mode SaaS UI + 5 Animated Apache ECharts 5 Charts
+   StupidBot Studio V2 — Frontend Application
+   Swiss-Modern Clean Light Fintech UI + Apache ECharts 5
    ========================================================================== */
 
-const PRIMARY_FONT = 'Prompt, IBM Plex Sans Thai, Inter, sans-serif';
-const MONO_FONT = 'JetBrains Mono, Prompt, monospace';
+const FONT_FAMILY = 'Prompt, -apple-system, BlinkMacSystemFont, sans-serif';
 
-const COLORS = {
-  navy: '#0B3954',
-  blue: '#2563EB',
-  emerald: '#10B981',
-  amber: '#F59E0B',
-  coral: '#EF4444',
-  sky: '#38BDF8',
-  slate: '#64748B',
-  grid: '#E2E8F0',
+const PALETTE = {
+  ink: '#111827',
+  secondary: '#6B7280',
+  muted: '#9CA3AF',
+  border: '#E5E7EB',
+  grid: '#F1F5F9',
+  cobalt: '#1E40AF',
+  teal: '#0F766E',
+  slate: '#94A3B8',
+  bronze: '#B45309',
+  pos: '#047857',
+  neg: '#B91C1C',
   surface: '#FFFFFF',
 };
 
 const ASSET_COLORS = {
-  BTC: '#F59E0B',
-  ETH: '#2563EB',
-  SOL: '#10B981',
-  USDT: '#38BDF8',
+  BTC: '#B45309',
+  ETH: '#1E40AF',
+  SOL: '#0F766E',
+  USDT: '#64748B',
 };
 
 const state = {
@@ -36,10 +38,11 @@ const state = {
   charts: {},
   ws: null,
   wsRetryTimer: null,
+  closing: false,
   allocations: { BTC: 40, ETH: 25, SOL: 15, USDT: 20 },
 };
 
-// --- Helpers ---
+// --- Formatting & Helpers ---
 function fmtUSD(v, decimals = 2) {
   const n = Number(v || 0);
   const sign = n < 0 ? '-' : '';
@@ -73,66 +76,93 @@ function parseNumOrDefault(raw, fallback) {
   return Number.isFinite(n) ? n : fallback;
 }
 
+function clamp(v, min, max) {
+  return Math.min(max, Math.max(min, v));
+}
+
 function isNarrowViewport() {
-  return window.innerWidth <= 680;
+  return window.innerWidth <= 720;
 }
 
 let _lastNarrowState = isNarrowViewport();
 
-function showToast(title, body, tone = 'blue') {
+function showToast(title, body, tone = 'neutral') {
   const stack = document.getElementById('toast-stack');
   if (!stack) return;
   const el = document.createElement('div');
   el.className = `toast ${tone}`;
   el.innerHTML = `<div class="toast-title">${escapeHtml(title)}</div><div class="toast-body">${escapeHtml(body)}</div>`;
   stack.appendChild(el);
-  while (stack.children.length > 4) {
+  while (stack.children.length > 3) {
     stack.removeChild(stack.firstChild);
   }
   setTimeout(() => {
     el.style.opacity = '0';
-    el.style.transform = 'translateY(6px)';
-    el.style.transition = 'all 0.25s ease';
-    setTimeout(() => el.remove(), 260);
-  }, 4200);
+    el.style.transition = 'opacity 0.2s ease';
+    setTimeout(() => el.remove(), 220);
+  }, 3600);
 }
 
 function getOrInitChart(id) {
   const dom = document.getElementById(id);
   if (!dom || typeof echarts === 'undefined') return null;
   if (!state.charts[id]) {
-    state.charts[id] = echarts.init(dom, null, { renderer: 'canvas' });
+    const chart = echarts.init(dom, null, { renderer: 'canvas' });
+    state.charts[id] = chart;
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(() => {
+        if (!chart.isDisposed() && dom.clientWidth >= 120 && dom.clientHeight >= 80 && window.innerWidth >= 120) {
+          chart.resize();
+        }
+      });
+      ro.observe(dom);
+    }
   }
   return state.charts[id];
 }
 
 function resizeVisibleCharts() {
-  Object.entries(state.charts).forEach(([, chart]) => {
-    if (chart && !chart.isDisposed()) {
+  if (window.innerWidth < 120 || window.innerHeight < 120) return;
+  Object.entries(state.charts).forEach(([id, chart]) => {
+    const dom = document.getElementById(id);
+    if (chart && !chart.isDisposed() && dom && dom.clientWidth >= 120 && dom.clientHeight >= 80) {
       chart.resize();
     }
   });
 }
 
+let _resizeTimer = null;
 window.addEventListener('resize', () => {
-  const nowNarrow = isNarrowViewport();
-  if (nowNarrow !== _lastNarrowState) {
-    _lastNarrowState = nowNarrow;
-    if (state.analytics) {
-      renderChart1Equity(state.analytics);
-      renderChart2Pie(state.analytics);
-      renderChart3Donut(state.analytics);
-      renderChart4Heatmap(state.analytics);
-      renderChart5Bar(state.analytics);
+  if (window.innerWidth < 120 || window.innerHeight < 120) return;
+  clearTimeout(_resizeTimer);
+  _resizeTimer = setTimeout(() => {
+    if (window.innerWidth < 120 || window.innerHeight < 120) return;
+    const nowNarrow = isNarrowViewport();
+    if (nowNarrow !== _lastNarrowState) {
+      _lastNarrowState = nowNarrow;
+      if (state.analytics) {
+        renderChart1Equity(state.analytics);
+        renderChart2Pie(buildLivePieRows());
+        renderChart3Donut(state.analytics);
+        renderChart4Heatmap(state.analytics);
+        renderChart5Bar(state.analytics);
+      }
+      if (state.backtestData) {
+        renderBacktestCharts(state.backtestData);
+      }
+      if (state.status && state.activeTab === 'bot') {
+        renderLiveEquityChart(state.status.recent_equity || []);
+      }
     }
-    if (state.backtestData) {
-      renderBacktestCharts(state.backtestData);
-    }
-    if (state.status && state.activeTab === 'bot') {
-      renderLiveEquityChart(state.status.recent_equity || []);
-    }
+    requestAnimationFrame(resizeVisibleCharts);
+  }, 60);
+});
+
+// Close modal on Escape key
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape') {
+    closeAboutModal();
   }
-  requestAnimationFrame(resizeVisibleCharts);
 });
 
 // --- Navigation Tabs ---
@@ -149,13 +179,18 @@ function switchTab(tabName) {
     loadTrades();
   } else if (tabName === 'settings') {
     loadSettings();
-  } else if (tabName === 'backtest' && !state.backtestData) {
-    runBacktestLab();
+  } else if (tabName === 'backtest') {
+    updateBacktestWeightsLabel();
+    if (!state.backtestData) {
+      runBacktestLab();
+    }
   } else if (tabName === 'bot' && state.status) {
     renderLiveEquityChart(state.status.recent_equity || []);
+  } else if (tabName === 'overview' && state.status) {
+    renderChart2Pie(buildLivePieRows());
   }
 
-  setTimeout(resizeVisibleCharts, 60);
+  setTimeout(resizeVisibleCharts, 50);
 }
 
 function openAboutModal() {
@@ -166,15 +201,28 @@ function closeAboutModal() {
   document.getElementById('about-modal')?.classList.remove('open');
 }
 
-// --- API Wrapper ---
+// --- API Wrapper with Clean FastAPI Error Formatting ---
 async function apiFetch(url, options = {}) {
   const resp = await fetch(url, {
     headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
     ...options,
   });
   if (!resp.ok) {
-    const txt = await resp.text();
-    throw new Error(`HTTP ${resp.status}: ${txt.slice(0, 140)}`);
+    let msg = `HTTP ${resp.status}`;
+    try {
+      const errData = await resp.json();
+      if (Array.isArray(errData.detail) && errData.detail.length) {
+        const first = errData.detail[0];
+        const field = Array.isArray(first.loc) ? first.loc.slice(1).join('.') : '';
+        msg = field ? `${field}: ${first.msg}` : first.msg;
+      } else if (typeof errData.detail === 'string') {
+        msg = errData.detail;
+      }
+    } catch (_) {
+      const txt = await resp.text().catch(() => '');
+      if (txt) msg = txt.slice(0, 120);
+    }
+    throw new Error(msg);
   }
   return resp.json();
 }
@@ -193,15 +241,29 @@ async function loadLivePrices() {
       if (cEl) {
         const chg = Number(info.change_24h_pct || 0);
         cEl.textContent = fmtPct(chg);
-        cEl.className = `ticker-chg mono ${chg >= 0 ? 'up' : 'down'}`;
+        cEl.className = `ticker-chg num ${chg >= 0 ? 'up' : 'down'}`;
       }
     });
   } catch (_) {
-    // Silent fallback — ticker will stay cleanly populated on next refresh
+    // Keep existing prices cleanly on transient network error
   }
 }
 
-// --- Overview Analytics & ALL 5 ECHARTS ---
+function buildLivePieRows() {
+  if (state.status && Array.isArray(state.status.positions) && state.status.positions.length) {
+    return state.status.positions.map((pos) => ({
+      asset: pos.asset,
+      current_pct: pos.current_weight_pct,
+      target_pct: pos.effective_target_pct,
+    }));
+  }
+  if (state.analytics) {
+    return state.analytics.live_allocation_pie || state.analytics.allocation_pie || [];
+  }
+  return [];
+}
+
+// --- Overview Analytics & 5 ECharts ---
 async function setOverviewRegime(regime) {
   state.overviewRegime = regime;
   document.querySelectorAll('#overview-regime-seg .seg-btn').forEach((btn) => {
@@ -216,12 +278,12 @@ async function loadAnalytics() {
     state.analytics = data;
     renderOverviewKPIs(data);
     renderChart1Equity(data);
-    renderChart2Pie(data);
+    renderChart2Pie(buildLivePieRows());
     renderChart3Donut(data);
     renderChart4Heatmap(data);
     renderChart5Bar(data);
   } catch (err) {
-    showToast('โหลดข้อมูลวิเคราะห์ไม่สำเร็จ', err.message, 'coral');
+    showToast('โหลดข้อมูลไม่สำเร็จ', err.message, 'neg');
   }
 }
 
@@ -232,7 +294,7 @@ function renderOverviewKPIs(data) {
   const btRet = document.getElementById('kpi-bt-return');
   if (btRet) {
     btRet.textContent = fmtPct(p.total_return_pct);
-    btRet.style.color = p.total_return_pct >= 0 ? '#059669' : '#DC2626';
+    btRet.style.color = p.total_return_pct >= 0 ? PALETTE.pos : PALETTE.neg;
   }
   const btFinal = document.getElementById('kpi-bt-final');
   if (btFinal) btFinal.textContent = fmtUSD(p.final_equity, 0);
@@ -243,20 +305,20 @@ function renderOverviewKPIs(data) {
   const alphaEl = document.getElementById('kpi-alpha');
   if (alphaEl) {
     alphaEl.textContent = fmtPct(p.rebalance_alpha_pct);
-    alphaEl.style.color = p.rebalance_alpha_pct >= 0 ? COLORS.blue : COLORS.coral;
+    alphaEl.style.color = p.rebalance_alpha_pct >= 0 ? PALETTE.pos : PALETTE.neg;
   }
 
   const ddEl = document.getElementById('kpi-max-dd');
   if (ddEl) {
     ddEl.textContent = `${Number(p.max_drawdown_pct).toFixed(2)}%`;
-    ddEl.style.color = COLORS.navy;
+    ddEl.style.color = PALETTE.ink;
   }
 
   const ddSaved = document.getElementById('kpi-dd-saved');
   if (ddSaved) {
     const saved = Number(p.drawdown_saved_pct || 0);
-    ddSaved.textContent = saved >= 0 ? `ลดเจ็บ +${saved.toFixed(1)}%` : `ต่าง ${saved.toFixed(1)}%`;
-    ddSaved.className = `pill mono ${saved >= 0 ? 'pill-emerald' : 'pill-amber'}`;
+    ddSaved.textContent = saved >= 0 ? `ลดลง +${saved.toFixed(1)}%` : `ต่าง ${saved.toFixed(1)}%`;
+    ddSaved.className = `delta-tag num ${saved >= 0 ? 'pos' : 'neg'}`;
   }
 
   const sharpeEl = document.getElementById('kpi-sharpe');
@@ -269,7 +331,7 @@ function renderOverviewKPIs(data) {
   if (feesEl) feesEl.textContent = fmtUSD(p.total_fees_paid, 2);
 }
 
-// CHART 1: Line / Area Chart — Equity Curve + Drawdown Overlay + Buy/Sell Rebalance Dots
+// CHART 1: Equity Curve + Drawdown Overlay + Buy/Sell Markers
 function renderChart1Equity(data) {
   const chart = getOrInitChart('chart-equity');
   if (!chart) return;
@@ -288,37 +350,53 @@ function renderChart1Equity(data) {
   }));
 
   chart.setOption({
-    animationDuration: 750,
+    animationDuration: 450,
     backgroundColor: 'transparent',
-    textStyle: { fontFamily: PRIMARY_FONT },
+    textStyle: { fontFamily: FONT_FAMILY },
     tooltip: {
       trigger: 'axis',
       confine: true,
       backgroundColor: '#FFFFFF',
-      borderColor: COLORS.grid,
+      borderColor: PALETTE.border,
       borderWidth: 1,
-      textStyle: { color: COLORS.navy, fontFamily: PRIMARY_FONT, fontSize: 12 },
-      axisPointer: { type: 'cross', lineStyle: { color: '#94A3B8', type: 'dashed' } },
+      textStyle: { color: PALETTE.ink, fontFamily: FONT_FAMILY, fontSize: 12 },
+      axisPointer: { type: 'line', lineStyle: { color: '#CBD5E1', type: 'dashed' } },
+      formatter: (params) => {
+        if (!Array.isArray(params) || !params.length) return '';
+        const head = `<div style="font-weight:600;margin-bottom:4px;color:#111827;">${escapeHtml(params[0].axisValue)}</div>`;
+        const rows = params
+          .filter((p) => p.seriesType !== 'scatter')
+          .map((p) => {
+            const isDD = p.seriesName === 'Drawdown %';
+            const valStr = isDD ? `${Number(p.value).toFixed(2)}%` : fmtUSD(p.value, 2);
+            return `<div style="display:flex;justify-content:space-between;gap:14px;font-variant-numeric:tabular-nums;"><span>${p.marker}${escapeHtml(p.seriesName)}</span><strong>${valStr}</strong></div>`;
+          });
+        const trades = params
+          .filter((p) => p.seriesType === 'scatter' && p.data && p.data.name)
+          .map((p) => `<div style="margin-top:3px;font-size:11px;color:#6B7280;">${escapeHtml(p.data.name)}</div>`);
+        return head + rows.join('') + trades.join('');
+      },
     },
     legend: {
       top: 0,
       left: 0,
-      itemWidth: mob ? 10 : 14,
-      itemHeight: mob ? 6 : 8,
-      itemGap: mob ? 7 : 12,
-      textStyle: { color: COLORS.slate, fontSize: mob ? 10.5 : 12.5, fontFamily: PRIMARY_FONT },
-      data: ['StupidBot V2 + EMA200', 'StupidBot V2', 'Buy & Hold', 'Periodic DCA', 'Drawdown %'],
+      itemWidth: mob ? 10 : 12,
+      itemHeight: mob ? 5 : 6,
+      itemGap: mob ? 8 : 14,
+      textStyle: { color: PALETTE.secondary, fontSize: mob ? 10.5 : 11.5, fontFamily: FONT_FAMILY },
+      data: ['V2 + EMA200', 'StupidBot V2', 'Buy & Hold', 'DCA', 'Drawdown %'],
     },
     grid: [
-      { left: mob ? 48 : 64, right: mob ? 12 : 24, top: mob ? 68 : 44, height: mob ? '48%' : '56%' },
-      { left: mob ? 48 : 64, right: mob ? 12 : 24, top: mob ? '74%' : '74%', height: mob ? '17%' : '16%' },
+      { left: mob ? 44 : 58, right: mob ? 10 : 16, top: mob ? 54 : 34, height: mob ? '50%' : '57%' },
+      { left: mob ? 44 : 58, right: mob ? 10 : 16, top: mob ? '73%' : '73%', height: mob ? '18%' : '18%' },
     ],
     xAxis: [
       {
         type: 'category',
         data: ec.timestamps,
         boundaryGap: false,
-        axisLine: { lineStyle: { color: COLORS.grid } },
+        axisLine: { lineStyle: { color: PALETTE.border } },
+        axisTick: { show: false },
         axisLabel: { show: false },
         gridIndex: 0,
       },
@@ -326,11 +404,11 @@ function renderChart1Equity(data) {
         type: 'category',
         data: ec.timestamps,
         boundaryGap: false,
-        axisLine: { lineStyle: { color: COLORS.grid } },
+        axisLine: { lineStyle: { color: PALETTE.border } },
+        axisTick: { show: false },
         axisLabel: {
-          color: COLORS.slate,
-          fontSize: mob ? 9.5 : 11,
-          fontFamily: 'JetBrains Mono, monospace',
+          color: PALETTE.secondary,
+          fontSize: mob ? 9.5 : 10.5,
           formatter: (v) => v.slice(5, 10),
         },
         gridIndex: 1,
@@ -341,11 +419,10 @@ function renderChart1Equity(data) {
         type: 'value',
         scale: true,
         gridIndex: 0,
-        splitLine: { lineStyle: { color: '#F1F5F9' } },
+        splitLine: { lineStyle: { color: PALETTE.grid } },
         axisLabel: {
-          color: COLORS.slate,
-          fontSize: mob ? 10 : 11,
-          fontFamily: 'JetBrains Mono, monospace',
+          color: PALETTE.secondary,
+          fontSize: mob ? 9.5 : 10.5,
           formatter: (v) => (mob && Math.abs(v) >= 1000 ? '$' + (v / 1000).toFixed(0) + 'k' : '$' + Math.round(v).toLocaleString()),
         },
       },
@@ -354,30 +431,29 @@ function renderChart1Equity(data) {
         gridIndex: 1,
         max: 0,
         splitNumber: 2,
-        splitLine: { lineStyle: { color: '#F1F5F9' } },
+        splitLine: { lineStyle: { color: PALETTE.grid } },
         axisLabel: {
-          color: COLORS.coral,
-          fontSize: mob ? 9.5 : 10.5,
-          fontFamily: 'JetBrains Mono, monospace',
+          color: PALETTE.neg,
+          fontSize: mob ? 9 : 10,
           formatter: (v) => `${v}%`,
         },
       },
     ],
     series: [
       {
-        name: 'StupidBot V2 + EMA200',
+        name: 'V2 + EMA200',
         type: 'line',
         xAxisIndex: 0,
         yAxisIndex: 0,
         data: ec.stupidbot_ema200,
-        smooth: 0.25,
+        smooth: 0.2,
         showSymbol: false,
-        lineStyle: { width: 3, color: COLORS.blue },
-        itemStyle: { color: COLORS.blue },
+        lineStyle: { width: 2.3, color: PALETTE.cobalt },
+        itemStyle: { color: PALETTE.cobalt },
         areaStyle: {
           color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-            { offset: 0, color: 'rgba(37, 99, 235, 0.20)' },
-            { offset: 1, color: 'rgba(37, 99, 235, 0.01)' },
+            { offset: 0, color: 'rgba(30, 64, 175, 0.10)' },
+            { offset: 1, color: 'rgba(30, 64, 175, 0.00)' },
           ]),
         },
         z: 4,
@@ -388,10 +464,10 @@ function renderChart1Equity(data) {
         xAxisIndex: 0,
         yAxisIndex: 0,
         data: ec.stupidbot_v2,
-        smooth: 0.25,
+        smooth: 0.2,
         showSymbol: false,
-        lineStyle: { width: 2.2, color: COLORS.emerald },
-        itemStyle: { color: COLORS.emerald },
+        lineStyle: { width: 1.8, color: PALETTE.teal },
+        itemStyle: { color: PALETTE.teal },
         z: 3,
       },
       {
@@ -400,41 +476,41 @@ function renderChart1Equity(data) {
         xAxisIndex: 0,
         yAxisIndex: 0,
         data: ec.buy_and_hold,
-        smooth: 0.25,
+        smooth: 0.2,
         showSymbol: false,
-        lineStyle: { width: 1.8, color: '#94A3B8', type: 'dashed' },
-        itemStyle: { color: '#94A3B8' },
+        lineStyle: { width: 1.5, color: PALETTE.slate, type: 'dashed' },
+        itemStyle: { color: PALETTE.slate },
         z: 2,
       },
       {
-        name: 'Periodic DCA',
+        name: 'DCA',
         type: 'line',
         xAxisIndex: 0,
         yAxisIndex: 0,
         data: ec.dca,
-        smooth: 0.25,
+        smooth: 0.2,
         showSymbol: false,
-        lineStyle: { width: 1.8, color: COLORS.amber, type: 'dotted' },
-        itemStyle: { color: COLORS.amber },
+        lineStyle: { width: 1.4, color: PALETTE.bronze, type: 'dotted' },
+        itemStyle: { color: PALETTE.bronze },
         z: 2,
       },
       {
-        name: 'BUY Rebalance',
+        name: 'BUY',
         type: 'scatter',
         xAxisIndex: 0,
         yAxisIndex: 0,
-        symbolSize: 8,
-        itemStyle: { color: COLORS.emerald, borderColor: '#FFFFFF', borderWidth: 1.5 },
+        symbolSize: 6.5,
+        itemStyle: { color: PALETTE.pos, borderColor: '#FFFFFF', borderWidth: 1.2 },
         data: buyPoints,
         z: 6,
       },
       {
-        name: 'SELL Rebalance',
+        name: 'SELL',
         type: 'scatter',
         xAxisIndex: 0,
         yAxisIndex: 0,
-        symbolSize: 8,
-        itemStyle: { color: COLORS.coral, borderColor: '#FFFFFF', borderWidth: 1.5 },
+        symbolSize: 6.5,
+        itemStyle: { color: PALETTE.neg, borderColor: '#FFFFFF', borderWidth: 1.2 },
         data: sellPoints,
         z: 6,
       },
@@ -444,158 +520,160 @@ function renderChart1Equity(data) {
         xAxisIndex: 1,
         yAxisIndex: 1,
         data: ec.drawdown_primary,
-        smooth: 0.2,
+        smooth: 0.15,
         showSymbol: false,
-        lineStyle: { width: 1.6, color: COLORS.coral },
-        itemStyle: { color: COLORS.coral },
-        areaStyle: { color: 'rgba(239, 68, 68, 0.16)' },
+        lineStyle: { width: 1.3, color: PALETTE.neg },
+        itemStyle: { color: PALETTE.neg },
+        areaStyle: { color: 'rgba(185, 28, 28, 0.09)' },
       },
     ],
   }, true);
 }
 
-// CHART 2: Pie Chart — Current vs Target Asset Allocation
-function renderChart2Pie(data) {
+// CHART 2: Nested Allocation Pie (Outer: Current, Inner: Target)
+function renderChart2Pie(rows) {
   const chart = getOrInitChart('chart-pie');
-  if (!chart) return;
-  const rows = data.live_allocation_pie || data.allocation_pie || [];
+  if (!chart || !rows || !rows.length) return;
   const mob = isNarrowViewport();
 
   const innerTarget = rows.map((r) => ({
     name: r.asset,
     value: r.target_pct,
-    itemStyle: { color: ASSET_COLORS[r.asset] || COLORS.blue, opacity: 0.55 },
+    itemStyle: { color: ASSET_COLORS[r.asset] || PALETTE.cobalt, opacity: 0.48 },
   }));
   const outerCurrent = rows.map((r) => ({
     name: r.asset,
     value: r.current_pct,
-    itemStyle: { color: ASSET_COLORS[r.asset] || COLORS.blue },
+    itemStyle: { color: ASSET_COLORS[r.asset] || PALETTE.cobalt },
   }));
 
   chart.setOption({
-    animationDuration: 700,
-    textStyle: { fontFamily: PRIMARY_FONT },
+    animationDuration: 450,
+    textStyle: { fontFamily: FONT_FAMILY },
     tooltip: {
       trigger: 'item',
       confine: true,
       backgroundColor: '#FFFFFF',
-      borderColor: COLORS.grid,
-      textStyle: { color: COLORS.navy, fontFamily: PRIMARY_FONT, fontSize: 12.5 },
-      formatter: (p) => `<strong>${p.seriesName}</strong><br/>${p.name}: <b>${Number(p.value).toFixed(1)}%</b>`,
+      borderColor: PALETTE.border,
+      textStyle: { color: PALETTE.ink, fontFamily: FONT_FAMILY, fontSize: 12 },
+      formatter: (p) => `<strong>${escapeHtml(p.seriesName)}</strong><br/>${escapeHtml(p.name)}: <b>${Number(p.value).toFixed(1)}%</b>`,
     },
     legend: {
-      bottom: 4,
+      bottom: 2,
       icon: 'circle',
+      itemWidth: 8,
+      itemHeight: 8,
       itemGap: mob ? 10 : 14,
-      textStyle: { color: COLORS.navy, fontSize: mob ? 11.5 : 12.5, fontWeight: 600, fontFamily: PRIMARY_FONT },
+      textStyle: { color: PALETTE.secondary, fontSize: 11.5, fontFamily: FONT_FAMILY },
     },
     series: [
       {
-        name: 'Target Allocation (เป้า)',
+        name: 'เป้าหมาย',
         type: 'pie',
-        radius: mob ? ['0%', '31%'] : ['0%', '38%'],
-        center: ['50%', mob ? '44%' : '46%'],
+        radius: mob ? ['0%', '30%'] : ['0%', '36%'],
+        center: ['50%', '44%'],
         label: {
           position: 'inner',
-          fontSize: mob ? 9.5 : 10.5,
-          fontWeight: 700,
+          fontSize: mob ? 9 : 10,
+          fontWeight: 600,
           color: '#FFFFFF',
-          formatter: (p) => (Number(p.value) >= 8 ? `${p.name}\n${Number(p.value).toFixed(0)}%` : ''),
+          formatter: (p) => (Number(p.value) >= 10 ? `${p.name}\n${Number(p.value).toFixed(0)}%` : ''),
         },
-        itemStyle: { borderColor: '#FFFFFF', borderWidth: 2 },
+        itemStyle: { borderColor: '#FFFFFF', borderWidth: 1.5 },
         data: innerTarget,
       },
       {
-        name: 'Current Live Portfolio (จริง)',
+        name: 'พอร์ตจริง',
         type: 'pie',
-        radius: mob ? ['42%', '60%'] : ['50%', '72%'],
-        center: ['50%', mob ? '44%' : '46%'],
+        radius: mob ? ['42%', '60%'] : ['48%', '68%'],
+        center: ['50%', '44%'],
         avoidLabelOverlap: true,
-        itemStyle: { borderColor: '#FFFFFF', borderWidth: 2.5, borderRadius: 6 },
+        itemStyle: { borderColor: '#FFFFFF', borderWidth: 2, borderRadius: 4 },
         label: {
-          color: COLORS.navy,
-          fontSize: mob ? 10.5 : 12.5,
-          fontWeight: 600,
-          fontFamily: PRIMARY_FONT,
-          formatter: (p) => (mob ? `${p.name}\n${Number(p.value).toFixed(1)}%` : `${p.name}: ${Number(p.value).toFixed(2)}%`),
+          color: PALETTE.ink,
+          fontSize: mob ? 10.5 : 11.5,
+          fontWeight: 500,
+          fontFamily: FONT_FAMILY,
+          formatter: (p) => (mob ? `${p.name} ${Number(p.value).toFixed(0)}%` : `${p.name} ${Number(p.value).toFixed(1)}%`),
         },
-        labelLine: { length: mob ? 7 : 14, length2: mob ? 6 : 10, lineStyle: { color: '#CBD5E1' } },
+        labelLine: { length: mob ? 6 : 12, length2: mob ? 5 : 8, lineStyle: { color: '#D1D5DB' } },
         data: outerCurrent,
       },
     ],
   }, true);
 }
 
-// CHART 3: Donut Chart — Profit & Cost Attribution Breakdown
+// CHART 3: Profit & Cost Attribution Donut
 function renderChart3Donut(data) {
   const chart = getOrInitChart('chart-donut');
   if (!chart) return;
-  const items = data.profit_attribution_donut || [];
-  const netProfit = data.summary.primary.net_profit_usd;
+  const items = (data.profit_attribution_donut || []).filter((it) => Number(it.value) > 0);
+  const netProfit = Number(data.summary.primary.net_profit_usd || 0);
   const mob = isNarrowViewport();
 
   const badge = document.getElementById('donut-net-badge');
   if (badge) {
-    badge.textContent = `Net ${fmtUSD(netProfit, 0)}`;
-    badge.className = `pill mono ${netProfit >= 0 ? 'pill-emerald' : 'pill-coral'}`;
+    badge.textContent = `Net ${netProfit >= 0 ? '+' : ''}${fmtUSD(netProfit, 0)}`;
+    badge.className = `delta-tag num ${netProfit >= 0 ? 'pos' : 'neg'}`;
   }
 
   chart.setOption({
-    animationDuration: 750,
-    textStyle: { fontFamily: PRIMARY_FONT },
+    animationDuration: 450,
+    textStyle: { fontFamily: FONT_FAMILY },
     tooltip: {
       trigger: 'item',
       confine: true,
       backgroundColor: '#FFFFFF',
-      borderColor: COLORS.grid,
-      textStyle: { color: COLORS.navy, fontFamily: PRIMARY_FONT, fontSize: 12.5 },
+      borderColor: PALETTE.border,
+      textStyle: { color: PALETTE.ink, fontFamily: FONT_FAMILY, fontSize: 12 },
       formatter: (p) => {
-        const signed = p.data.signed_usd;
+        const signed = Number(p.data.signed_usd || 0);
         const signStr = signed >= 0 ? `+${fmtUSD(signed)}` : fmtUSD(signed);
-        return `<strong>${p.name}</strong><br/>ผลกระทบสุทธิ: <b>${signStr}</b> (${p.percent}%)`;
+        return `<strong>${escapeHtml(p.name)}</strong><br/>ผลกระทบสุทธิ: <b>${signStr}</b> (${p.percent}%)`;
       },
     },
     legend: {
-      bottom: 0,
-      icon: 'roundRect',
-      itemWidth: mob ? 9 : 11,
-      itemHeight: mob ? 9 : 11,
-      itemGap: mob ? 6 : 10,
-      textStyle: { color: COLORS.slate, fontSize: mob ? 10 : 11.5, fontFamily: PRIMARY_FONT },
+      bottom: 2,
+      icon: 'circle',
+      itemWidth: 8,
+      itemHeight: 8,
+      itemGap: mob ? 8 : 12,
+      textStyle: { color: PALETTE.secondary, fontSize: mob ? 10.5 : 11, fontFamily: FONT_FAMILY },
     },
     title: {
-      text: fmtUSD(netProfit, 0),
-      subtext: 'Net Profit (USD)',
+      text: `${netProfit >= 0 ? '+' : ''}${fmtUSD(netProfit, 0)}`,
+      subtext: 'Net Profit',
       left: 'center',
-      top: mob ? '28%' : '31%',
+      top: '36%',
+      itemGap: 2,
       textStyle: {
-        fontSize: mob ? 16 : 21,
+        fontSize: mob ? 16 : 19,
         fontWeight: 700,
-        color: netProfit >= 0 ? COLORS.emerald : COLORS.coral,
-        fontFamily: MONO_FONT,
+        color: netProfit >= 0 ? PALETTE.pos : PALETTE.neg,
+        fontFamily: FONT_FAMILY,
       },
       subtextStyle: {
-        fontSize: mob ? 10 : 11.5,
-        color: COLORS.slate,
-        fontFamily: PRIMARY_FONT,
+        fontSize: 11,
+        color: PALETTE.secondary,
+        fontFamily: FONT_FAMILY,
       },
     },
     series: [
       {
         name: 'Profit Attribution',
         type: 'pie',
-        radius: mob ? ['40%', '56%'] : ['46%', '66%'],
-        center: ['50%', mob ? '35%' : '38%'],
+        radius: mob ? ['46%', '62%'] : ['50%', '68%'],
+        center: ['50%', '43%'],
         avoidLabelOverlap: true,
-        itemStyle: { borderRadius: 8, borderColor: '#FFFFFF', borderWidth: 3 },
+        itemStyle: { borderRadius: 4, borderColor: '#FFFFFF', borderWidth: 2 },
         label: {
           show: true,
-          fontSize: mob ? 10.5 : 11.5,
-          color: COLORS.navy,
-          fontFamily: PRIMARY_FONT,
+          fontSize: 11,
+          color: PALETTE.secondary,
+          fontFamily: FONT_FAMILY,
           formatter: '{d}%',
         },
-        labelLine: { length: mob ? 6 : 10, length2: mob ? 5 : 8 },
+        labelLine: { length: 8, length2: 6, lineStyle: { color: '#D1D5DB' } },
         data: items.map((it) => ({
           name: it.name,
           value: it.value,
@@ -607,7 +685,7 @@ function renderChart3Donut(data) {
   }, true);
 }
 
-// CHART 4: 7x24 Heatmap — Day-of-Week x Hour-of-Day Volatility & Rebalance Profit Matrix
+// CHART 4: 7x24 Volatility & Activity Heatmap
 function renderChart4Heatmap(data) {
   const chart = getOrInitChart('chart-heatmap');
   if (!chart) return;
@@ -617,38 +695,38 @@ function renderChart4Heatmap(data) {
 
   const goldenBadge = document.getElementById('heatmap-golden-badge');
   if (goldenBadge && hm.golden_hour) {
-    goldenBadge.textContent = `🔥 Golden Hour: ${hm.golden_hour.day_th} ${hm.golden_hour.hour_th}`;
+    goldenBadge.textContent = `สูงสุด: ${hm.golden_hour.day_th} ${hm.golden_hour.hour_th}`;
   }
 
   chart.setOption({
-    animationDuration: 700,
-    textStyle: { fontFamily: PRIMARY_FONT },
+    animationDuration: 450,
+    textStyle: { fontFamily: FONT_FAMILY },
     tooltip: {
       position: 'top',
       confine: true,
       backgroundColor: '#FFFFFF',
-      borderColor: COLORS.grid,
-      textStyle: { color: COLORS.navy, fontFamily: PRIMARY_FONT, fontSize: 12 },
+      borderColor: PALETTE.border,
+      textStyle: { color: PALETTE.ink, fontFamily: FONT_FAMILY, fontSize: 12 },
       formatter: (p) => {
         const [hIdx, dIdx, score] = p.value;
         const thHour = (hIdx + 7) % 24;
-        return `<strong>${hm.days_th[dIdx]} (${hm.days[dIdx]})</strong><br/>เวลา: <b>${String(hIdx).padStart(2, '0')}:00 UTC</b> (${String(thHour).padStart(2, '0')}:00 ไทย)<br/>ความหนาแน่นกำไร/ความผันผวน: <b>${score}/100</b>`;
+        return `<strong>${hm.days_th[dIdx]} (${hm.days[dIdx]})</strong><br/>${String(hIdx).padStart(2, '0')}:00 UTC (${String(thHour).padStart(2, '0')}:00 ICT)<br/>คะแนนความผันผวน: <b>${score}/100</b>`;
       },
     },
-    grid: { left: mob ? 38 : 54, right: mob ? 8 : 16, top: 14, bottom: 54 },
+    grid: { left: mob ? 34 : 44, right: mob ? 6 : 12, top: 8, bottom: 46 },
     xAxis: {
       type: 'category',
       data: hm.hours.map((h) => h.slice(0, 2)),
-      splitArea: { show: false },
-      axisLine: { lineStyle: { color: COLORS.grid } },
-      axisLabel: { color: COLORS.slate, fontSize: mob ? 9.5 : 10.5, fontFamily: 'JetBrains Mono, monospace', interval: mob ? 3 : 1 },
+      axisLine: { lineStyle: { color: PALETTE.border } },
+      axisTick: { show: false },
+      axisLabel: { color: PALETTE.secondary, fontSize: mob ? 9 : 10, interval: mob ? 3 : 1 },
     },
     yAxis: {
       type: 'category',
       data: hm.days,
-      splitArea: { show: false },
-      axisLine: { lineStyle: { color: COLORS.grid } },
-      axisLabel: { color: COLORS.navy, fontSize: mob ? 10 : 11.5, fontWeight: 600 },
+      axisLine: { lineStyle: { color: PALETTE.border } },
+      axisTick: { show: false },
+      axisLabel: { color: PALETTE.ink, fontSize: mob ? 9.5 : 10.5, fontWeight: 500 },
     },
     visualMap: {
       min: 0,
@@ -656,30 +734,30 @@ function renderChart4Heatmap(data) {
       calculable: false,
       orient: 'horizontal',
       left: 'center',
-      bottom: 4,
-      itemWidth: 12,
-      itemHeight: mob ? 110 : 160,
-      text: mob ? ['Hot', 'Calm'] : ['Hot (ผันผวนสูง)', 'Calm'],
-      textStyle: { color: COLORS.slate, fontSize: mob ? 10 : 11 },
+      bottom: 2,
+      itemWidth: 10,
+      itemHeight: mob ? 100 : 140,
+      text: ['สูง', 'ต่ำ'],
+      textStyle: { color: PALETTE.secondary, fontSize: 10.5 },
       inRange: {
-        color: ['#F0F9FF', '#BAE6FD', '#38BDF8', '#2563EB', '#F59E0B'],
+        color: ['#F8FAFC', '#E2E8F0', '#BFDBFE', '#60A5FA', '#1E40AF'],
       },
     },
     series: [
       {
-        name: 'Rebalance Activity Score',
+        name: 'Activity Score',
         type: 'heatmap',
         data: hm.data,
-        itemStyle: { borderColor: '#FFFFFF', borderWidth: mob ? 1 : 2, borderRadius: mob ? 2 : 4 },
+        itemStyle: { borderColor: '#FFFFFF', borderWidth: mob ? 1 : 1.5, borderRadius: 2 },
         emphasis: {
-          itemStyle: { shadowBlur: 10, shadowColor: 'rgba(37, 99, 235, 0.35)' },
+          itemStyle: { borderColor: PALETTE.ink, borderWidth: 1 },
         },
       },
     ],
   }, true);
 }
 
-// CHART 5: Bar Chart — Head-to-Head Strategy Benchmark across Bull / Sideways / Bear
+// CHART 5: 3-Regime Strategy Benchmark Bar Chart
 function renderChart5Bar(data) {
   const chart = getOrInitChart('chart-bar');
   if (!chart) return;
@@ -688,39 +766,39 @@ function renderChart5Bar(data) {
   const shortLabels = { bull: 'Bull', sideways: 'Sideways', bear: 'Bear' };
 
   chart.setOption({
-    animationDuration: 750,
-    textStyle: { fontFamily: PRIMARY_FONT },
+    animationDuration: 450,
+    textStyle: { fontFamily: FONT_FAMILY },
     tooltip: {
       trigger: 'axis',
       confine: true,
       axisPointer: { type: 'shadow' },
       backgroundColor: '#FFFFFF',
-      borderColor: COLORS.grid,
-      textStyle: { color: COLORS.navy, fontFamily: PRIMARY_FONT, fontSize: 12.5 },
+      borderColor: PALETTE.border,
+      textStyle: { color: PALETTE.ink, fontFamily: FONT_FAMILY, fontSize: 12 },
       valueFormatter: (v) => fmtPct(v),
     },
     legend: {
       top: 0,
       icon: 'roundRect',
-      itemWidth: mob ? 9 : 11,
-      itemHeight: mob ? 9 : 11,
-      itemGap: mob ? 8 : 10,
-      textStyle: { color: COLORS.slate, fontSize: mob ? 10.5 : 11.5, fontFamily: PRIMARY_FONT },
+      itemWidth: 9,
+      itemHeight: 9,
+      itemGap: mob ? 7 : 10,
+      textStyle: { color: PALETTE.secondary, fontSize: mob ? 10 : 11, fontFamily: FONT_FAMILY },
     },
-    grid: { left: mob ? 42 : 48, right: mob ? 10 : 14, top: mob ? 56 : 44, bottom: 32 },
+    grid: { left: mob ? 38 : 44, right: 8, top: mob ? 48 : 36, bottom: 26 },
     xAxis: {
       type: 'category',
-      data: rows.map((r) => (mob ? (shortLabels[r.regime] || r.label) : r.label)),
-      axisLine: { lineStyle: { color: COLORS.grid } },
-      axisLabel: { color: COLORS.navy, fontSize: mob ? 11 : 11.5, fontWeight: 600, interval: 0 },
+      data: rows.map((r) => shortLabels[r.regime] || r.label),
+      axisLine: { lineStyle: { color: PALETTE.border } },
+      axisTick: { show: false },
+      axisLabel: { color: PALETTE.ink, fontSize: 11, fontWeight: 500, interval: 0 },
     },
     yAxis: {
       type: 'value',
-      splitLine: { lineStyle: { color: '#F1F5F9' } },
+      splitLine: { lineStyle: { color: PALETTE.grid } },
       axisLabel: {
-        color: COLORS.slate,
-        fontSize: mob ? 10 : 11,
-        fontFamily: 'JetBrains Mono, monospace',
+        color: PALETTE.secondary,
+        fontSize: 10,
         formatter: (v) => `${v}%`,
       },
     },
@@ -728,50 +806,55 @@ function renderChart5Bar(data) {
       {
         name: 'Buy & Hold',
         type: 'bar',
-        barMaxWidth: mob ? 11 : 16,
-        itemStyle: { color: '#94A3B8', borderRadius: [5, 5, 0, 0] },
+        barMaxWidth: mob ? 10 : 14,
+        itemStyle: { color: '#CBD5E1', borderRadius: [3, 3, 0, 0] },
         data: rows.map((r) => r.buy_and_hold_pct),
       },
       {
         name: 'DCA',
         type: 'bar',
-        barMaxWidth: mob ? 11 : 16,
-        itemStyle: { color: COLORS.amber, borderRadius: [5, 5, 0, 0] },
+        barMaxWidth: mob ? 10 : 14,
+        itemStyle: { color: PALETTE.bronze, borderRadius: [3, 3, 0, 0] },
         data: rows.map((r) => r.dca_pct),
       },
       {
-        name: 'StupidBot V2',
+        name: 'V2',
         type: 'bar',
-        barMaxWidth: mob ? 11 : 16,
-        itemStyle: { color: COLORS.emerald, borderRadius: [5, 5, 0, 0] },
+        barMaxWidth: mob ? 10 : 14,
+        itemStyle: { color: PALETTE.teal, borderRadius: [3, 3, 0, 0] },
         data: rows.map((r) => r.stupidbot_v2_pct),
       },
       {
         name: 'V2 + EMA200',
         type: 'bar',
-        barMaxWidth: mob ? 11 : 16,
-        itemStyle: { color: COLORS.blue, borderRadius: [5, 5, 0, 0] },
+        barMaxWidth: mob ? 10 : 14,
+        itemStyle: { color: PALETTE.cobalt, borderRadius: [3, 3, 0, 0] },
         data: rows.map((r) => r.stupidbot_ema200_pct),
       },
     ],
   }, true);
 }
 
-// --- Live Status Rendering (Header, KPI 1 & 6, Tab 2 Studio) ---
+// --- Live Status Rendering ---
 function applyStatus(status) {
   if (!status || !status.portfolio) return;
   state.status = status;
   state.speedMultiplier = status.speed_multiplier || 10;
 
-  // Header status pill
+  // Header status chip
   const chip = document.getElementById('header-status-chip');
   const chipTxt = document.getElementById('header-status-text');
-  const modeLabel = status.exchange_mode === 'paper' ? 'Paper Mode' : status.exchange_mode.toUpperCase();
+  const modeMap = {
+    paper: 'Paper',
+    bitkub_dry_run: 'Bitkub Dry-Run',
+    binance_dry_run: 'Binance Dry-Run',
+  };
+  const modeLabel = modeMap[status.exchange_mode] || 'Paper';
   if (chip && chipTxt) {
     chip.className = `status-chip ${status.is_running ? '' : 'paused'}`;
     chipTxt.textContent = status.is_running
-      ? `${modeLabel} • Running (${status.speed_multiplier}x)`
-      : `${modeLabel} • Paused`;
+      ? `${modeLabel} · ${status.speed_multiplier}x`
+      : `${modeLabel} · Paused`;
   }
 
   // Toggle Start / Stop buttons
@@ -785,7 +868,7 @@ function applyStatus(status) {
     b.classList.toggle('active', Number(b.dataset.speed) === Number(status.speed_multiplier));
   });
 
-  // Overview Live Equity KPI + EMA200 Status KPI
+  // Overview KPI 1 & KPI 6
   const pf = status.portfolio;
   const ema = status.ema200_status;
   const kpiLiveEq = document.getElementById('kpi-live-equity');
@@ -794,49 +877,71 @@ function applyStatus(status) {
   const kpiLiveRet = document.getElementById('kpi-live-return');
   if (kpiLiveRet) {
     kpiLiveRet.textContent = fmtPct(pf.total_return_pct);
-    kpiLiveRet.className = `pill mono ${pf.total_return_pct >= 0 ? 'pill-emerald' : 'pill-coral'}`;
+    kpiLiveRet.className = `delta-tag num ${pf.total_return_pct >= 0 ? 'pos' : 'neg'}`;
   }
   const kpiDrift = document.getElementById('kpi-live-drift');
   if (kpiDrift) kpiDrift.textContent = `Drift ${pf.max_drift_pct.toFixed(1)}%`;
 
   const kpiEma = document.getElementById('kpi-ema-status');
   if (kpiEma) {
-    kpiEma.textContent = ema.defensive_mode ? 'SHIELD ON' : (ema.enabled ? 'BULL OK' : 'OFF');
-    kpiEma.style.color = ema.defensive_mode ? COLORS.amber : (ema.enabled ? COLORS.emerald : COLORS.slate);
+    kpiEma.textContent = ema.defensive_mode ? 'ป้องกัน (USDT)' : (ema.enabled ? 'ปกติ (Bull)' : 'ปิดใช้งาน');
+    kpiEma.style.color = ema.defensive_mode ? PALETTE.warn : (ema.enabled ? PALETTE.pos : PALETTE.secondary);
   }
 
   const pieBadge = document.getElementById('pie-shield-badge');
   if (pieBadge) {
-    pieBadge.textContent = ema.defensive_mode ? '🛡️ EMA200 Shield Active' : 'สัดส่วนปกติ (Bull)';
-    pieBadge.className = `pill ${ema.defensive_mode ? 'pill-amber' : 'pill-blue'}`;
+    pieBadge.textContent = ema.defensive_mode ? 'EMA200 ป้องกัน' : 'สัดส่วนปกติ';
+    pieBadge.className = `tag ${ema.defensive_mode ? 'tag-warn' : ''}`;
   }
 
-  // Tab 2 Live Studio details
+  // Keep Overview Allocation Pie live on every status update
+  if (state.activeTab === 'overview') {
+    renderChart2Pie(buildLivePieRows());
+  }
+
+  // Seed ticker immediately from status prices if live feed hasn't arrived yet (zero "--" flash)
+  if (Array.isArray(status.positions)) {
+    status.positions.forEach((pos) => {
+      if (!['BTC', 'ETH', 'SOL'].includes(pos.asset)) return;
+      const pEl = document.getElementById(`tick-${pos.asset.toLowerCase()}`);
+      const cEl = document.getElementById(`chg-${pos.asset.toLowerCase()}`);
+      if (pEl && pEl.textContent === '--') {
+        pEl.textContent = fmtUSD(pos.price, pos.asset === 'BTC' ? 0 : 2);
+      }
+      if (cEl && cEl.textContent === '--') {
+        const chg = Number(pos.change_24h_pct || 0);
+        cEl.textContent = fmtPct(chg);
+        cEl.className = `ticker-chg num ${chg >= 0 ? 'up' : 'down'}`;
+      }
+    });
+  }
+
+  // Tab 2 Studio details
   const regBadge = document.getElementById('bot-regime-badge');
-  if (regBadge) regBadge.textContent = `Regime: ${String(status.regime || 'live').toUpperCase()}`;
+  if (regBadge) regBadge.textContent = String(status.regime || 'live').toUpperCase();
 
   const simTime = document.getElementById('live-sim-time');
   if (simTime) simTime.textContent = fmtShortTime(status.sim_timestamp);
 
   const emaInfo = document.getElementById('live-ema-info');
   if (emaInfo) {
-    emaInfo.textContent = `BTC ${fmtUSD(ema.btc_price, 0)} vs EMA200 ${fmtUSD(ema.btc_ema200, 0)} (${fmtPct(ema.distance_pct)})`;
+    emaInfo.textContent = `BTC ${fmtUSD(ema.btc_price, 0)} / EMA200 ${fmtUSD(ema.btc_ema200, 0)} (${fmtPct(ema.distance_pct)})`;
   }
 
   const driftPill = document.getElementById('live-drift-pill');
   if (driftPill) {
-    driftPill.textContent = `Max Drift: ${pf.max_drift_pct.toFixed(2)}% / ${pf.rebalance_threshold_pct.toFixed(1)}%`;
-    driftPill.className = `pill mono ${pf.max_drift_pct >= pf.rebalance_threshold_pct ? 'pill-amber' : 'pill-blue'}`;
+    driftPill.textContent = `Drift ${pf.max_drift_pct.toFixed(1)}% / ${pf.rebalance_threshold_pct.toFixed(1)}%`;
+    driftPill.className = `tag num ${pf.max_drift_pct >= pf.rebalance_threshold_pct ? 'tag-warn' : ''}`;
   }
 
   const eqPill = document.getElementById('live-eq-pill');
   if (eqPill) {
     eqPill.textContent = `${fmtUSD(pf.equity_usd)} (${fmtPct(pf.total_return_pct)})`;
-    eqPill.className = `pill mono ${pf.total_return_pct >= 0 ? 'pill-emerald' : 'pill-coral'}`;
+    eqPill.className = `delta-tag num ${pf.total_return_pct >= 0 ? 'pos' : 'neg'}`;
   }
 
   const tcEl = document.getElementById('live-trade-count');
-  if (tcEl) tcEl.textContent = `${pf.total_rebalances} Rebalances`;
+  if (tcEl) tcEl.textContent = `${pf.total_rebalances} รอบ`;
 
   renderPositionsTable(status.positions || []);
   renderActivityFeed(status.activities || []);
@@ -880,6 +985,26 @@ function syncConfigInputs(cfg) {
   if (tsSpan) tsSpan.textContent = `${Number(cfg.trailing_stop_pct ?? 8).toFixed(1)}%`;
   const tpSpan = document.getElementById('lbl-tp-pct');
   if (tpSpan) tpSpan.textContent = `+${Number(cfg.partial_tp_pct ?? 15).toFixed(1)}%`;
+
+  // Mirror saved config into Backtest Lab defaults on first load
+  const btTh = document.getElementById('bt-threshold');
+  if (btTh) btTh.value = cfg.rebalance_threshold_pct;
+  const btFee = document.getElementById('bt-fee');
+  if (btFee) btFee.value = cfg.trading_fee_pct;
+  const btEma = document.getElementById('bt-ema200');
+  if (btEma) btEma.checked = Boolean(cfg.ema200_filter_enabled);
+  const btTs = document.getElementById('bt-ts');
+  if (btTs) btTs.checked = Boolean(cfg.trailing_stop_enabled);
+  const btTp = document.getElementById('bt-tp');
+  if (btTp) btTp.checked = Boolean(cfg.partial_tp_enabled);
+  updateBacktestWeightsLabel();
+}
+
+function updateBacktestWeightsLabel() {
+  const el = document.getElementById('bt-weights-label');
+  if (!el) return;
+  const a = state.allocations;
+  el.textContent = `BTC ${a.BTC}% · ETH ${a.ETH}% · SOL ${a.SOL}% · USDT ${a.USDT}%`;
 }
 
 function updateAllocSliderDOM() {
@@ -893,12 +1018,13 @@ function updateAllocSliderDOM() {
   const pill = document.getElementById('alloc-total-pill');
   if (pill) {
     pill.textContent = `รวม ${total}%`;
-    pill.className = `pill mono ${total === 100 ? 'pill-blue' : 'pill-coral'}`;
+    pill.className = `tag num ${total === 100 ? '' : 'tag-warn'}`;
   }
+  updateBacktestWeightsLabel();
 }
 
 function onAllocSlider(changedAsset, rawValue) {
-  const newVal = Math.max(0, Math.min(100, Math.round(Number(rawValue))));
+  const newVal = clamp(Math.round(Number(rawValue)), 0, 100);
   state.allocations[changedAsset] = newVal;
   const others = ['BTC', 'ETH', 'SOL', 'USDT'].filter((a) => a !== changedAsset);
   const remaining = 100 - newVal;
@@ -915,7 +1041,6 @@ function onAllocSlider(changedAsset, rawValue) {
       state.allocations[a] = share + (idx < rem ? 1 : 0);
     });
   } else {
-    // Largest-remainder proportional scaling guarantees exact sum === 100%
     const exact = others.map((a) => {
       const val = (state.allocations[a] / currentOtherSum) * remaining;
       const fl = Math.floor(val);
@@ -940,21 +1065,22 @@ function renderPositionsTable(positions) {
   if (!tbody) return;
   tbody.innerHTML = positions
     .map((p) => {
-      const driftClass = Math.abs(p.drift_pct) >= 2.5 ? 'pill-amber' : 'pill-slate';
+      const driftWarn = Math.abs(p.drift_pct) >= 2.5;
       const driftSign = p.drift_pct > 0 ? '+' : '';
+      const chgColor = p.asset === 'USDT' ? PALETTE.secondary : (p.change_24h_pct >= 0 ? PALETTE.pos : PALETTE.neg);
       return `
         <tr>
           <td>
-            <strong style="color:var(--navy);">${p.asset}</strong>
-            <span class="mono" style="font-size:11px; color:${p.change_24h_pct >= 0 ? '#059669' : '#DC2626'}; margin-left:6px;">
+            <strong>${escapeHtml(p.asset)}</strong>
+            <span class="num" style="font-size:11px; color:${chgColor}; margin-left:5px;">
               ${p.asset === 'USDT' ? 'Stable' : fmtPct(p.change_24h_pct)}
             </span>
           </td>
-          <td class="num-right mono">${Number(p.balance).toFixed(p.asset === 'USDT' ? 2 : 5)}</td>
-          <td class="num-right mono">${fmtUSD(p.price, p.price >= 100 ? 2 : 3)}</td>
-          <td class="num-right mono" style="font-weight:700; color:var(--navy);">${fmtUSD(p.value_usd)}</td>
-          <td class="num-right mono">${p.current_weight_pct.toFixed(1)}% / <span style="color:var(--blue);">${p.effective_target_pct.toFixed(1)}%</span></td>
-          <td class="num-right"><span class="pill ${driftClass} mono">${driftSign}${p.drift_pct.toFixed(2)}%</span></td>
+          <td class="num-right num">${Number(p.balance).toFixed(p.asset === 'USDT' ? 2 : 5)}</td>
+          <td class="num-right num">${fmtUSD(p.price, p.price >= 100 ? 2 : 3)}</td>
+          <td class="num-right num" style="font-weight:600;">${fmtUSD(p.value_usd)}</td>
+          <td class="num-right num">${p.current_weight_pct.toFixed(1)}% / <span class="muted">${p.effective_target_pct.toFixed(1)}%</span></td>
+          <td class="num-right"><span class="tag num ${driftWarn ? 'tag-warn' : ''}">${driftSign}${p.drift_pct.toFixed(2)}%</span></td>
         </tr>`;
     })
     .join('');
@@ -964,7 +1090,7 @@ function renderActivityFeed(activities) {
   const list = document.getElementById('activity-feed');
   if (!list) return;
   if (!activities.length) {
-    list.innerHTML = '<div style="padding:14px; color:var(--text-muted); font-size:12.5px;">ยังไม่มีกิจกรรม — กดปุ่ม "เริ่มบอท" เพื่อดูการรีบาลานซ์แบบเรียลไทม์</div>';
+    list.innerHTML = '<div style="padding:12px; color:var(--ink-secondary); font-size:12px;">ยังไม่มีกิจกรรม — กด "เริ่มบอท" เพื่อดูการรีบาลานซ์</div>';
     return;
   }
   list.innerHTML = activities
@@ -976,7 +1102,7 @@ function renderActivityFeed(activities) {
           <div class="activity-title">${escapeHtml(a.title)}</div>
           <div class="activity-detail">${escapeHtml(a.detail)}</div>
         </div>
-        <span class="activity-time mono">${fmtShortTime(a.timestamp).slice(11, 16)}</span>
+        <span class="activity-time num">${fmtShortTime(a.timestamp).slice(11, 16)}</span>
       </div>`
     )
     .join('');
@@ -991,77 +1117,86 @@ function renderLiveEquityChart(points) {
   const bhs = points.map((p) => p.bh_equity);
 
   chart.setOption({
-    animationDuration: 400,
-    textStyle: { fontFamily: PRIMARY_FONT },
+    animationDuration: 300,
+    textStyle: { fontFamily: FONT_FAMILY },
     tooltip: {
       trigger: 'axis',
       confine: true,
       backgroundColor: '#FFFFFF',
-      borderColor: COLORS.grid,
-      textStyle: { color: COLORS.navy, fontSize: 12.5, fontFamily: PRIMARY_FONT },
+      borderColor: PALETTE.border,
+      textStyle: { color: PALETTE.ink, fontSize: 12, fontFamily: FONT_FAMILY },
+      valueFormatter: (v) => fmtUSD(v, 2),
     },
     legend: {
       top: 0,
       left: 0,
-      textStyle: { color: COLORS.slate, fontSize: mob ? 10.5 : 11.5 },
-      data: ['Live Paper Equity', 'Buy & Hold Ref'],
+      itemWidth: 12,
+      itemHeight: 6,
+      textStyle: { color: PALETTE.secondary, fontSize: 11 },
+      data: ['Live Paper', 'Buy & Hold'],
     },
-    grid: { left: mob ? 48 : 60, right: mob ? 10 : 18, top: mob ? 38 : 34, bottom: 26 },
+    grid: { left: mob ? 44 : 56, right: 12, top: 30, bottom: 22 },
     xAxis: {
       type: 'category',
       data: xs,
       boundaryGap: false,
-      axisLine: { lineStyle: { color: COLORS.grid } },
-      axisLabel: { color: COLORS.slate, fontSize: mob ? 9.5 : 10.5, fontFamily: 'JetBrains Mono, monospace' },
+      axisLine: { lineStyle: { color: PALETTE.border } },
+      axisTick: { show: false },
+      axisLabel: { color: PALETTE.secondary, fontSize: 10 },
     },
     yAxis: {
       type: 'value',
       scale: true,
-      splitLine: { lineStyle: { color: '#F1F5F9' } },
+      splitLine: { lineStyle: { color: PALETTE.grid } },
       axisLabel: {
-        color: COLORS.slate,
-        fontSize: mob ? 9.5 : 10.5,
-        fontFamily: 'JetBrains Mono, monospace',
+        color: PALETTE.secondary,
+        fontSize: 10,
         formatter: (v) => (mob && Math.abs(v) >= 1000 ? '$' + (v / 1000).toFixed(1) + 'k' : '$' + Math.round(v).toLocaleString()),
       },
     },
     series: [
       {
-        name: 'Live Paper Equity',
+        name: 'Live Paper',
         type: 'line',
         data: eqs,
-        smooth: 0.25,
+        smooth: 0.2,
         showSymbol: false,
-        lineStyle: { width: 2.8, color: COLORS.blue },
-        itemStyle: { color: COLORS.blue },
+        lineStyle: { width: 2.2, color: PALETTE.cobalt },
+        itemStyle: { color: PALETTE.cobalt },
         areaStyle: {
           color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-            { offset: 0, color: 'rgba(37, 99, 235, 0.22)' },
-            { offset: 1, color: 'rgba(37, 99, 235, 0.01)' },
+            { offset: 0, color: 'rgba(30, 64, 175, 0.10)' },
+            { offset: 1, color: 'rgba(30, 64, 175, 0.00)' },
           ]),
         },
       },
       {
-        name: 'Buy & Hold Ref',
+        name: 'Buy & Hold',
         type: 'line',
         data: bhs,
-        smooth: 0.25,
+        smooth: 0.2,
         showSymbol: false,
-        lineStyle: { width: 1.6, color: '#94A3B8', type: 'dashed' },
-        itemStyle: { color: '#94A3B8' },
+        lineStyle: { width: 1.5, color: PALETTE.slate, type: 'dashed' },
+        itemStyle: { color: PALETTE.slate },
       },
     ],
   }, true);
 }
 
-// --- Bot Actions ---
+// --- Bot Controls ---
 async function setSpeed(mult) {
   state.speedMultiplier = mult;
   document.querySelectorAll('#speed-seg .seg-btn').forEach((b) => {
     b.classList.toggle('active', Number(b.dataset.speed) === mult);
   });
-  if (state.status && state.status.is_running) {
-    await startBot();
+  try {
+    const res = await apiFetch('/api/bot/speed', {
+      method: 'POST',
+      body: JSON.stringify({ speed_multiplier: mult }),
+    });
+    if (res.status) applyStatus(res.status);
+  } catch (err) {
+    showToast('เปลี่ยนความเร็วไม่สำเร็จ', err.message, 'neg');
   }
 }
 
@@ -1072,9 +1207,9 @@ async function startBot() {
       body: JSON.stringify({ speed_multiplier: state.speedMultiplier }),
     });
     applyStatus(res.status);
-    showToast('เริ่มบอท Paper Trading แล้ว', `ความเร็วจำลอง ${state.speedMultiplier}x Demo`, 'emerald');
+    showToast('เริ่มบอทแล้ว', `Paper Mode (${state.speedMultiplier}x)`, 'pos');
   } catch (err) {
-    showToast('เริ่มบอทไม่สำเร็จ', err.message, 'coral');
+    showToast('เริ่มบอทไม่สำเร็จ', err.message, 'neg');
   }
 }
 
@@ -1082,9 +1217,9 @@ async function stopBot() {
   try {
     const res = await apiFetch('/api/bot/stop', { method: 'POST' });
     applyStatus(res.status);
-    showToast('หยุดบอทชั่วคราว', 'บันทึกสถานะพอร์ตลง SQLite เรียบร้อย', 'amber');
+    showToast('หยุดบอทชั่วคราว', 'บันทึกสถานะลง SQLite แล้ว', 'neutral');
   } catch (err) {
-    showToast('หยุดบอทไม่สำเร็จ', err.message, 'coral');
+    showToast('หยุดบอทไม่สำเร็จ', err.message, 'neg');
   }
 }
 
@@ -1097,12 +1232,12 @@ async function stepBot(steps = 12) {
     applyStatus(res.status);
     const nTrades = (res.new_trades || []).length;
     showToast(
-      `ข้ามเวลา +${steps} ชั่วโมงเรียบร้อย`,
-      nTrades > 0 ? `เกิดการรีบาลานซ์ ${nTrades} คำสั่ง!` : 'พอร์ตยังอยู่ในระยะสมดุล (ยังไม่เกิน Threshold)',
-      nTrades > 0 ? 'emerald' : 'blue'
+      `ข้าม +${steps} ชม.`,
+      nTrades > 0 ? `รีบาลานซ์ ${nTrades} คำสั่ง` : 'พอร์ตยังอยู่ในระยะสมดุล',
+      nTrades > 0 ? 'pos' : 'neutral'
     );
   } catch (err) {
-    showToast('Step ไม่สำเร็จ', err.message, 'coral');
+    showToast('ข้ามเวลาไม่สำเร็จ', err.message, 'neg');
   }
 }
 
@@ -1113,22 +1248,29 @@ async function resetBot() {
       body: JSON.stringify({}),
     });
     applyStatus(res.status);
-    showToast('รีเซ็ตพอร์ต Paper เรียบร้อย', 'เริ่มต้นใหม่ที่เงินทุนตั้งต้นอย่างปลอดภัย', 'blue');
+    showToast('รีเซ็ตพอร์ตแล้ว', 'เริ่มต้นใหม่ที่ทุนตั้งต้น', 'neutral');
   } catch (err) {
-    showToast('รีเซ็ตไม่สำเร็จ', err.message, 'coral');
+    showToast('รีเซ็ตไม่สำเร็จ', err.message, 'neg');
   }
 }
 
 async function saveBotConfig() {
   try {
     const curCfg = state.status?.config || {};
+    const feeVal = clamp(parseNumOrDefault(document.getElementById('in-fee').value, 0.1), 0, 2);
+    const slipVal = clamp(parseNumOrDefault(document.getElementById('in-slippage').value, 0.05), 0, 2);
+    const thVal = clamp(parseNumOrDefault(document.getElementById('sl-threshold').value, 3.0), 0.5, 25);
+
+    document.getElementById('in-fee').value = feeVal;
+    document.getElementById('in-slippage').value = slipVal;
+
     const payload = {
       initial_capital: curCfg.initial_capital ?? 10000,
       target_allocations: { ...state.allocations },
-      rebalance_threshold_pct: parseNumOrDefault(document.getElementById('sl-threshold').value, 3.0),
+      rebalance_threshold_pct: thVal,
       check_interval_hours: curCfg.check_interval_hours ?? 1,
-      trading_fee_pct: parseNumOrDefault(document.getElementById('in-fee').value, 0.1),
-      slippage_pct: parseNumOrDefault(document.getElementById('in-slippage').value, 0.05),
+      trading_fee_pct: feeVal,
+      slippage_pct: slipVal,
       min_trade_usd: curCfg.min_trade_usd ?? 15.0,
       ema200_filter_enabled: document.getElementById('tg-ema200').checked,
       defensive_usdt_pct: curCfg.defensive_usdt_pct ?? 65.0,
@@ -1143,9 +1285,9 @@ async function saveBotConfig() {
     });
     applyStatus(res.status);
     loadAnalytics();
-    showToast('บันทึกกลยุทธ์เรียบร้อย', 'อัปเดตสัดส่วนและเงื่อนไขเกราะป้องกันแล้ว', 'emerald');
+    showToast('บันทึกกลยุทธ์แล้ว', 'อัปเดตสัดส่วนและเงื่อนไขเรียบร้อย', 'pos');
   } catch (err) {
-    showToast('บันทึกกลยุทธ์ไม่สำเร็จ', err.message, 'coral');
+    showToast('บันทึกไม่สำเร็จ', err.message, 'neg');
   }
 }
 
@@ -1154,17 +1296,25 @@ async function runBacktestLab() {
   const btn = document.getElementById('btn-run-bt');
   if (btn) {
     btn.disabled = true;
-    btn.textContent = '⏳ กำลังคำนวณ...';
+    btn.textContent = 'กำลังคำนวณ...';
   }
   try {
     const curCfg = state.status?.config || {};
+    const capVal = clamp(parseNumOrDefault(document.getElementById('bt-capital').value, 10000), 100, 10000000);
+    const thVal = clamp(parseNumOrDefault(document.getElementById('bt-threshold').value, 3.0), 0.5, 25);
+    const feeVal = clamp(parseNumOrDefault(document.getElementById('bt-fee').value, 0.1), 0, 2);
+
+    document.getElementById('bt-capital').value = capVal;
+    document.getElementById('bt-threshold').value = thVal;
+    document.getElementById('bt-fee').value = feeVal;
+
     const payload = {
       regime: document.getElementById('bt-regime').value,
-      initial_capital: parseNumOrDefault(document.getElementById('bt-capital').value, 10000),
+      initial_capital: capVal,
       target_allocations: { ...state.allocations },
-      rebalance_threshold_pct: parseNumOrDefault(document.getElementById('bt-threshold').value, 3.0),
+      rebalance_threshold_pct: thVal,
       check_interval_hours: curCfg.check_interval_hours ?? 1,
-      trading_fee_pct: parseNumOrDefault(document.getElementById('bt-fee').value, 0.1),
+      trading_fee_pct: feeVal,
       slippage_pct: curCfg.slippage_pct ?? 0.05,
       ema200_filter_enabled: document.getElementById('bt-ema200').checked,
       defensive_usdt_pct: curCfg.defensive_usdt_pct ?? 65.0,
@@ -1182,18 +1332,19 @@ async function runBacktestLab() {
 
     const srcBadge = document.getElementById('bt-source-badge');
     if (srcBadge) {
-      srcBadge.textContent = `Source: ${data.data_source} (${data.days} วัน / ${data.total_bars} แท่ง)`;
+      const srcLabel = data.data_source === 'binance_live_500h_klines' ? 'Binance Live' : 'Dataset 180D';
+      srcBadge.textContent = `${srcLabel} · ${data.days} วัน (${data.total_bars} แท่ง)`;
     }
 
     renderBacktestCompareCards(data);
     renderBacktestCharts(data);
-    showToast('รัน Backtest เสร็จสมบูรณ์', `ทดสอบครบ ${data.total_bars} แท่งเทียน`, 'emerald');
+    showToast('Backtest สำเร็จ', `${data.total_bars} แท่งเทียน`, 'pos');
   } catch (err) {
-    showToast('รัน Backtest ไม่สำเร็จ', err.message, 'coral');
+    showToast('รัน Backtest ไม่สำเร็จ', err.message, 'neg');
   } finally {
     if (btn) {
       btn.disabled = false;
-      btn.textContent = '🚀 รัน Backtest';
+      btn.textContent = 'รัน Backtest';
     }
   }
 }
@@ -1204,27 +1355,38 @@ function renderBacktestCompareCards(data) {
   const s = data.summary;
   const items = [
     { key: 'buy_and_hold', title: 'Buy & Hold', tag: 'ถือเฉยๆ', m: s.buy_and_hold },
-    { key: 'dca', title: 'Periodic DCA', tag: 'ทยอยซื้อรายสัปดาห์', m: s.dca },
-    { key: 'stupidbot_v2', title: 'StupidBot V2', tag: 'Smart Rebalance', m: s.stupidbot_v2 },
-    { key: 'stupidbot_ema200', title: 'StupidBot V2 + EMA200', tag: 'Full Shield', m: s.stupidbot_ema200 },
+    { key: 'dca', title: 'Periodic DCA', tag: 'รายสัปดาห์', m: s.dca },
+    { key: 'stupidbot_v2', title: 'StupidBot V2', tag: 'Rebalance', m: s.stupidbot_v2 },
+    { key: 'stupidbot_ema200', title: 'V2 + EMA200', tag: 'EMA200', m: s.stupidbot_ema200 },
   ];
-  const bestSharpe = Math.max(...items.map((x) => Number(x.m.sharpe_ratio || -99)));
+
+  // Single winner by Sharpe ratio, tie-broken by total return (no winner badge if all flat at 0)
+  const ranked = [...items].sort((a, b) => {
+    const dSharpe = Number(b.m.sharpe_ratio || 0) - Number(a.m.sharpe_ratio || 0);
+    if (Math.abs(dSharpe) > 1e-6) return dSharpe;
+    return Number(b.m.total_return_pct || 0) - Number(a.m.total_return_pct || 0);
+  });
+  const topKey =
+    Number(ranked[0].m.sharpe_ratio || 0) !== Number(ranked[ranked.length - 1].m.sharpe_ratio || 0) ||
+    Number(ranked[0].m.total_return_pct || 0) !== Number(ranked[ranked.length - 1].m.total_return_pct || 0)
+      ? ranked[0].key
+      : null;
 
   grid.innerHTML = items
     .map((it) => {
-      const isWinner = Number(it.m.sharpe_ratio) === bestSharpe;
-      const retColor = it.m.total_return_pct >= 0 ? '#059669' : '#DC2626';
+      const isWinner = it.key === topKey;
+      const retColor = it.m.total_return_pct >= 0 ? PALETTE.pos : PALETTE.neg;
       return `
         <div class="compare-card ${isWinner ? 'winner' : ''}">
           <h3>
             <span>${it.title}</span>
-            <span class="pill ${isWinner ? 'pill-emerald' : 'pill-slate'}">${isWinner ? '👑 Best Risk-Adj' : it.tag}</span>
+            <span class="tag ${isWinner ? 'tag-accent' : ''}">${isWinner ? 'Best Sharpe' : it.tag}</span>
           </h3>
-          <div class="compare-stat-row"><span>มูลค่าสุดท้าย</span><strong class="mono">${fmtUSD(it.m.final_equity)}</strong></div>
-          <div class="compare-stat-row"><span>ผลตอบแทนรวม</span><strong class="mono" style="color:${retColor};">${fmtPct(it.m.total_return_pct)}</strong></div>
-          <div class="compare-stat-row"><span>Max Drawdown</span><strong class="mono" style="color:var(--coral);">${Number(it.m.max_drawdown_pct).toFixed(2)}%</strong></div>
-          <div class="compare-stat-row"><span>Sharpe Ratio</span><strong class="mono">${Number(it.m.sharpe_ratio).toFixed(2)}</strong></div>
-          <div class="compare-stat-row"><span>รอบรีบาลานซ์ / ค่าฟี</span><span class="mono">${it.m.total_rebalances ?? 0} รอบ / ${fmtUSD(it.m.total_fees_paid ?? 0, 2)}</span></div>
+          <div class="compare-stat-row"><span>มูลค่าสุดท้าย</span><strong class="num">${fmtUSD(it.m.final_equity)}</strong></div>
+          <div class="compare-stat-row"><span>ผลตอบแทนรวม</span><strong class="num" style="color:${retColor};">${fmtPct(it.m.total_return_pct)}</strong></div>
+          <div class="compare-stat-row"><span>Max Drawdown</span><strong class="num" style="color:${PALETTE.neg};">${Number(it.m.max_drawdown_pct).toFixed(2)}%</strong></div>
+          <div class="compare-stat-row"><span>Sharpe Ratio</span><strong class="num">${Number(it.m.sharpe_ratio).toFixed(2)}</strong></div>
+          <div class="compare-stat-row"><span>รีบาลานซ์ / ค่าฟี</span><span class="num">${it.m.total_rebalances ?? 0} / ${fmtUSD(it.m.total_fees_paid ?? 0, 2)}</span></div>
         </div>`;
     })
     .join('');
@@ -1236,60 +1398,88 @@ function renderBacktestCharts(data) {
   if (eqChart) {
     const ec = data.equity_curve;
     eqChart.setOption({
-      animationDuration: 650,
-      textStyle: { fontFamily: PRIMARY_FONT },
-      tooltip: { trigger: 'axis', confine: true, backgroundColor: '#FFFFFF', borderColor: COLORS.grid, textStyle: { color: COLORS.navy, fontFamily: PRIMARY_FONT } },
-      legend: { top: 0, left: 0, itemWidth: mob ? 10 : 14, itemGap: mob ? 8 : 12, textStyle: { color: COLORS.slate, fontSize: mob ? 10.5 : 12, fontFamily: PRIMARY_FONT } },
-      grid: { left: mob ? 48 : 62, right: mob ? 10 : 20, top: mob ? 56 : 38, bottom: 30 },
+      animationDuration: 450,
+      textStyle: { fontFamily: FONT_FAMILY },
+      tooltip: {
+        trigger: 'axis',
+        confine: true,
+        backgroundColor: '#FFFFFF',
+        borderColor: PALETTE.border,
+        textStyle: { color: PALETTE.ink, fontFamily: FONT_FAMILY, fontSize: 12 },
+        valueFormatter: (v) => fmtUSD(v, 2),
+      },
+      legend: {
+        top: 0,
+        left: 0,
+        itemWidth: 12,
+        itemHeight: 6,
+        itemGap: mob ? 8 : 12,
+        textStyle: { color: PALETTE.secondary, fontSize: 11, fontFamily: FONT_FAMILY },
+      },
+      grid: { left: mob ? 44 : 58, right: 14, top: mob ? 48 : 34, bottom: 26 },
       xAxis: {
         type: 'category',
         data: ec.timestamps.map((t) => t.slice(5, 10)),
         boundaryGap: false,
-        axisLine: { lineStyle: { color: COLORS.grid } },
-        axisLabel: { color: COLORS.slate, fontSize: mob ? 9.5 : 10.5, fontFamily: 'JetBrains Mono, monospace' },
+        axisLine: { lineStyle: { color: PALETTE.border } },
+        axisTick: { show: false },
+        axisLabel: { color: PALETTE.secondary, fontSize: 10 },
       },
       yAxis: {
         type: 'value',
         scale: true,
-        splitLine: { lineStyle: { color: '#F1F5F9' } },
+        splitLine: { lineStyle: { color: PALETTE.grid } },
         axisLabel: {
-          color: COLORS.slate,
-          fontSize: mob ? 9.5 : 10.5,
+          color: PALETTE.secondary,
+          fontSize: 10,
           formatter: (v) => (mob && Math.abs(v) >= 1000 ? '$' + (v / 1000).toFixed(0) + 'k' : '$' + Math.round(v).toLocaleString()),
         },
       },
       series: [
-        { name: 'V2 + EMA200', type: 'line', data: ec.stupidbot_ema200, showSymbol: false, smooth: 0.2, lineStyle: { width: 3, color: COLORS.blue }, itemStyle: { color: COLORS.blue } },
-        { name: 'StupidBot V2', type: 'line', data: ec.stupidbot_v2, showSymbol: false, smooth: 0.2, lineStyle: { width: 2.2, color: COLORS.emerald }, itemStyle: { color: COLORS.emerald } },
-        { name: 'Buy & Hold', type: 'line', data: ec.buy_and_hold, showSymbol: false, smooth: 0.2, lineStyle: { width: 1.8, color: '#94A3B8', type: 'dashed' }, itemStyle: { color: '#94A3B8' } },
-        { name: 'Periodic DCA', type: 'line', data: ec.dca, showSymbol: false, smooth: 0.2, lineStyle: { width: 1.8, color: COLORS.amber, type: 'dotted' }, itemStyle: { color: COLORS.amber } },
+        { name: 'V2 + EMA200', type: 'line', data: ec.stupidbot_ema200, showSymbol: false, smooth: 0.2, lineStyle: { width: 2.3, color: PALETTE.cobalt }, itemStyle: { color: PALETTE.cobalt } },
+        { name: 'StupidBot V2', type: 'line', data: ec.stupidbot_v2, showSymbol: false, smooth: 0.2, lineStyle: { width: 1.8, color: PALETTE.teal }, itemStyle: { color: PALETTE.teal } },
+        { name: 'Buy & Hold', type: 'line', data: ec.buy_and_hold, showSymbol: false, smooth: 0.2, lineStyle: { width: 1.5, color: PALETTE.slate, type: 'dashed' }, itemStyle: { color: PALETTE.slate } },
+        { name: 'DCA', type: 'line', data: ec.dca, showSymbol: false, smooth: 0.2, lineStyle: { width: 1.4, color: PALETTE.bronze, type: 'dotted' }, itemStyle: { color: PALETTE.bronze } },
       ],
     }, true);
   }
+
+  const primaryLabel = data.ema200_active ? 'V2 + EMA200' : 'StupidBot V2';
+  const mSub = document.getElementById('bt-monthly-sub');
+  if (mSub) mSub.textContent = `${primaryLabel} vs. B&H`;
 
   const mChart = getOrInitChart('chart-bt-monthly');
   if (mChart) {
     const rows = data.monthly_returns || [];
     mChart.setOption({
-      animationDuration: 650,
-      textStyle: { fontFamily: PRIMARY_FONT },
-      tooltip: { trigger: 'axis', confine: true, axisPointer: { type: 'shadow' }, backgroundColor: '#FFFFFF', borderColor: COLORS.grid, textStyle: { color: COLORS.navy, fontFamily: PRIMARY_FONT } },
-      legend: { top: 0, textStyle: { color: COLORS.slate, fontSize: mob ? 10.5 : 11.5, fontFamily: PRIMARY_FONT } },
-      grid: { left: mob ? 42 : 46, right: 12, top: 38, bottom: 30 },
+      animationDuration: 450,
+      textStyle: { fontFamily: FONT_FAMILY },
+      tooltip: {
+        trigger: 'axis',
+        confine: true,
+        axisPointer: { type: 'shadow' },
+        backgroundColor: '#FFFFFF',
+        borderColor: PALETTE.border,
+        textStyle: { color: PALETTE.ink, fontFamily: FONT_FAMILY, fontSize: 12 },
+        valueFormatter: (v) => fmtPct(v),
+      },
+      legend: { top: 0, itemWidth: 9, itemHeight: 9, textStyle: { color: PALETTE.secondary, fontSize: 11, fontFamily: FONT_FAMILY } },
+      grid: { left: 40, right: 10, top: 34, bottom: 26 },
       xAxis: {
         type: 'category',
-        data: rows.map((r) => (mob ? r.month.slice(2) : r.month)),
-        axisLine: { lineStyle: { color: COLORS.grid } },
-        axisLabel: { color: COLORS.slate, fontSize: mob ? 9.5 : 10.5, fontFamily: 'JetBrains Mono, monospace' },
+        data: rows.map((r) => r.month.slice(2)),
+        axisLine: { lineStyle: { color: PALETTE.border } },
+        axisTick: { show: false },
+        axisLabel: { color: PALETTE.secondary, fontSize: 10 },
       },
       yAxis: {
         type: 'value',
-        splitLine: { lineStyle: { color: '#F1F5F9' } },
-        axisLabel: { color: COLORS.slate, fontSize: mob ? 9.5 : 10.5, formatter: (v) => `${v}%` },
+        splitLine: { lineStyle: { color: PALETTE.grid } },
+        axisLabel: { color: PALETTE.secondary, fontSize: 10, formatter: (v) => `${v}%` },
       },
       series: [
-        { name: 'StupidBot V2', type: 'bar', barMaxWidth: mob ? 12 : 16, itemStyle: { color: COLORS.blue, borderRadius: [4, 4, 0, 0] }, data: rows.map((r) => r.bot_return_pct) },
-        { name: 'Buy & Hold', type: 'bar', barMaxWidth: mob ? 12 : 16, itemStyle: { color: '#CBD5E1', borderRadius: [4, 4, 0, 0] }, data: rows.map((r) => r.buy_and_hold_pct) },
+        { name: primaryLabel, type: 'bar', barMaxWidth: 14, itemStyle: { color: PALETTE.cobalt, borderRadius: [3, 3, 0, 0] }, data: rows.map((r) => r.bot_return_pct) },
+        { name: 'Buy & Hold', type: 'bar', barMaxWidth: 14, itemStyle: { color: '#CBD5E1', borderRadius: [3, 3, 0, 0] }, data: rows.map((r) => r.buy_and_hold_pct) },
       ],
     }, true);
   }
@@ -1313,12 +1503,12 @@ async function loadTrades() {
     const data = await apiFetch(`/api/trades?${qs.toString()}`);
     document.getElementById('audit-count-pill').textContent = `${data.count} รายการ`;
     document.getElementById('audit-vol-pill').textContent = `Volume ${fmtUSD(data.summary.total_volume_usd, 0)}`;
-    document.getElementById('audit-fee-pill').textContent = `Fees ${fmtUSD(data.summary.total_fees_usd, 2)}`;
+    document.getElementById('audit-fee-pill').textContent = `Fee ${fmtUSD(data.summary.total_fees_usd, 2)}`;
 
     const tbody = document.getElementById('trades-tbody');
     if (!tbody) return;
     if (!data.trades.length) {
-      tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; padding:26px; color:var(--text-muted);">ไม่พบรายการเทรดที่ตรงกับเงื่อนไข</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; padding:24px; color:var(--ink-secondary);">ไม่พบรายการที่ตรงกับเงื่อนไข</td></tr>';
       return;
     }
 
@@ -1326,20 +1516,20 @@ async function loadTrades() {
       .map(
         (t) => `
         <tr>
-          <td class="mono" style="font-size:12px; white-space:nowrap;">${fmtShortTime(t.timestamp)}</td>
-          <td><strong style="color:var(--navy);">${escapeHtml(t.symbol)}</strong></td>
-          <td><span class="pill ${t.side === 'BUY' ? 'pill-emerald' : 'pill-coral'}">${escapeHtml(t.side)}</span></td>
-          <td class="num-right mono">${Number(t.quantity).toFixed(5)}</td>
-          <td class="num-right mono">${fmtUSD(t.price)}</td>
-          <td class="num-right mono" style="font-weight:700;">${fmtUSD(t.quote_amount)}</td>
-          <td class="num-right mono" style="color:var(--text-muted);">${fmtUSD(t.fee, 3)}</td>
+          <td class="num" style="white-space:nowrap; color:var(--ink-secondary);">${fmtShortTime(t.timestamp)}</td>
+          <td><strong>${escapeHtml(t.symbol)}</strong></td>
+          <td><span class="delta-tag ${t.side === 'BUY' ? 'pos' : 'neg'}">${escapeHtml(t.side)}</span></td>
+          <td class="num-right num">${Number(t.quantity).toFixed(5)}</td>
+          <td class="num-right num">${fmtUSD(t.price)}</td>
+          <td class="num-right num" style="font-weight:600;">${fmtUSD(t.quote_amount)}</td>
+          <td class="num-right num muted">${fmtUSD(t.fee, 3)}</td>
           <td style="font-size:12px; max-width:260px;">${escapeHtml(t.reason)}</td>
-          <td class="num-right mono" style="font-weight:700; color:var(--navy);">${fmtUSD(t.portfolio_value_after)}</td>
+          <td class="num-right num" style="font-weight:600;">${fmtUSD(t.portfolio_value_after)}</td>
         </tr>`
       )
       .join('');
   } catch (err) {
-    showToast('โหลดประวัติเทรดไม่สำเร็จ', err.message, 'coral');
+    showToast('โหลดประวัติเทรดไม่สำเร็จ', err.message, 'neg');
   }
 }
 
@@ -1356,40 +1546,35 @@ async function loadSettings() {
     const res = await apiFetch('/api/settings');
     const s = res.settings;
     selectExchangeMode(s.exchange_mode || 'paper');
-    document.getElementById('set-dry-run').checked = Boolean(s.dry_run_lock);
+    const isLocked = Boolean(s.dry_run_lock);
+    document.getElementById('set-dry-run').checked = isLocked;
+    const lockPill = document.getElementById('settings-lock-pill');
+    if (lockPill) {
+      lockPill.textContent = isLocked ? 'Dry-Run Lock เปิดอยู่' : 'Dry-Run Lock ปิดอยู่';
+      lockPill.className = `tag ${isLocked ? '' : 'tag-warn'}`;
+    }
+
     document.getElementById('set-tg-en').checked = Boolean(s.telegram_enabled);
     document.getElementById('set-dc-en').checked = Boolean(s.discord_enabled);
     document.getElementById('set-wh-en').checked = Boolean(s.webhook_enabled);
 
     const sec = s.secrets_status || {};
     document.getElementById('set-tg-chat').value = sec.telegram_chat_id || '';
-    const bkStat = document.getElementById('status-bk-key');
-    if (bkStat) {
-      bkStat.textContent = sec.bitkub_api_key_set ? `ตั้งค่าแล้ว (${sec.bitkub_api_key_masked})` : 'ยังไม่ได้ตั้งค่า';
-      bkStat.className = `pill ${sec.bitkub_api_key_set ? 'pill-emerald' : 'pill-slate'}`;
-    }
-    const bnStat = document.getElementById('status-bn-key');
-    if (bnStat) {
-      bnStat.textContent = sec.binance_api_key_set ? `ตั้งค่าแล้ว (${sec.binance_api_key_masked})` : 'ยังไม่ได้ตั้งค่า';
-      bnStat.className = `pill ${sec.binance_api_key_set ? 'pill-emerald' : 'pill-slate'}`;
-    }
-    const tgStat = document.getElementById('status-tg-token');
-    if (tgStat) {
-      tgStat.textContent = sec.telegram_bot_token_set ? `ตั้งค่าแล้ว (${sec.telegram_bot_token_masked})` : 'ยังไม่ได้ตั้งค่า';
-      tgStat.className = `pill ${sec.telegram_bot_token_set ? 'pill-emerald' : 'pill-slate'}`;
-    }
-    const dcStat = document.getElementById('status-dc-url');
-    if (dcStat) {
-      dcStat.textContent = sec.discord_webhook_set ? 'ตั้งค่าแล้ว' : 'ยังไม่ได้ตั้งค่า';
-      dcStat.className = `pill ${sec.discord_webhook_set ? 'pill-emerald' : 'pill-slate'}`;
-    }
-    const whStat = document.getElementById('status-wh-url');
-    if (whStat) {
-      whStat.textContent = sec.generic_webhook_set ? 'ตั้งค่าแล้ว' : 'ยังไม่ได้ตั้งค่า';
-      whStat.className = `pill ${sec.generic_webhook_set ? 'pill-emerald' : 'pill-slate'}`;
-    }
+
+    const setStatusBadge = (id, isSet, masked) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.textContent = isSet ? (masked ? `ตั้งแล้ว (${masked})` : 'ตั้งค่าแล้ว') : 'ยังไม่ตั้งค่า';
+      el.className = `tag ${isSet ? 'tag-accent' : ''}`;
+    };
+
+    setStatusBadge('status-bk-key', sec.bitkub_api_key_set, sec.bitkub_api_key_masked);
+    setStatusBadge('status-bn-key', sec.binance_api_key_set, sec.binance_api_key_masked);
+    setStatusBadge('status-tg-token', sec.telegram_bot_token_set, sec.telegram_bot_token_masked);
+    setStatusBadge('status-dc-url', sec.discord_webhook_set, '');
+    setStatusBadge('status-wh-url', sec.generic_webhook_set, '');
   } catch (err) {
-    showToast('โหลดการตั้งค่าไม่สำเร็จ', err.message, 'coral');
+    showToast('โหลดการตั้งค่าไม่สำเร็จ', err.message, 'neg');
   }
 }
 
@@ -1404,7 +1589,7 @@ async function saveSettings() {
       binance_api_secret: document.getElementById('set-bn-secret').value || null,
       telegram_enabled: document.getElementById('set-tg-en').checked,
       telegram_bot_token: document.getElementById('set-tg-token').value || null,
-      telegram_chat_id: document.getElementById('set-tg-chat').value || null,
+      telegram_chat_id: document.getElementById('set-tg-chat').value.trim(),
       discord_enabled: document.getElementById('set-dc-en').checked,
       discord_webhook_url: document.getElementById('set-dc-url').value || null,
       webhook_enabled: document.getElementById('set-wh-en').checked,
@@ -1412,15 +1597,15 @@ async function saveSettings() {
       notify_on_trade: true,
     };
     await apiFetch('/api/settings', { method: 'PUT', body: JSON.stringify(payload) });
-    // Clear sensitive inputs after saving
     ['set-bk-key', 'set-bk-secret', 'set-bn-key', 'set-bn-secret', 'set-tg-token', 'set-dc-url', 'set-wh-url'].forEach((id) => {
       const el = document.getElementById(id);
       if (el) el.value = '';
     });
-    await loadSettings();
-    showToast('บันทึกการตั้งค่าแล้ว', 'คีย์ทั้งหมดถูกเก็บลงไฟล์ .env ในเครื่องของคุณอย่างปลอดภัย', 'emerald');
+    const [, status] = await Promise.all([loadSettings(), apiFetch('/api/status')]);
+    applyStatus(status);
+    showToast('บันทึกการตั้งค่าแล้ว', 'จัดเก็บคีย์ลงไฟล์ .env ในเครื่องเรียบร้อย', 'pos');
   } catch (err) {
-    showToast('บันทึกไม่สำเร็จ', err.message, 'coral');
+    showToast('บันทึกไม่สำเร็จ', err.message, 'neg');
   }
 }
 
@@ -1436,17 +1621,18 @@ async function testNotify(dryRun) {
       box.textContent = JSON.stringify(res, null, 2);
     }
     showToast(
-      dryRun ? 'พรีวิวแจ้งเตือนสำเร็จ (Dry-Run)' : 'ส่งแจ้งเตือนทดสอบแล้ว',
-      `ตรวจสอบผลลัพธ์ ${res.results.length} ช่องทางด้านล่าง`,
-      'emerald'
+      dryRun ? 'พรีวิวแจ้งเตือน (Dry-Run)' : 'ส่งแจ้งเตือนทดสอบแล้ว',
+      `ผลลัพธ์ ${res.results.length} ช่องทาง`,
+      'pos'
     );
   } catch (err) {
-    showToast('ทดสอบแจ้งเตือนไม่สำเร็จ', err.message, 'coral');
+    showToast('ทดสอบแจ้งเตือนไม่สำเร็จ', err.message, 'neg');
   }
 }
 
 // --- Real-Time WebSocket Stream ---
 function connectWebSocket() {
+  if (state.closing) return;
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const wsUrl = `${proto}//${location.host}/ws/live`;
   try {
@@ -1461,9 +1647,9 @@ function connectWebSocket() {
         if (msg.type === 'tick' && Array.isArray(msg.new_trades) && msg.new_trades.length > 0) {
           const first = msg.new_trades[0];
           showToast(
-            `🤖 ${first.side} ${first.symbol} (${fmtUSD(first.quote_amount)})`,
+            `${first.side} ${first.symbol} (${fmtUSD(first.quote_amount)})`,
             first.reason,
-            first.side === 'BUY' ? 'emerald' : 'amber'
+            first.side === 'BUY' ? 'pos' : 'warn'
           );
           if (state.activeTab === 'trades') {
             loadTrades();
@@ -1472,6 +1658,7 @@ function connectWebSocket() {
       } catch (_) {}
     };
     ws.onclose = () => {
+      if (state.closing) return;
       clearTimeout(state.wsRetryTimer);
       state.wsRetryTimer = setTimeout(connectWebSocket, 3500);
     };
@@ -1481,6 +1668,12 @@ function connectWebSocket() {
   } catch (_) {}
 }
 
+window.addEventListener('beforeunload', () => {
+  state.closing = true;
+  clearTimeout(state.wsRetryTimer);
+  if (state.ws) state.ws.close();
+});
+
 // --- Boot Application ---
 async function initApp() {
   try {
@@ -1488,13 +1681,11 @@ async function initApp() {
     applyStatus(status);
     syncConfigInputs(status.config);
   } catch (err) {
-    showToast('เชื่อมต่อ Backend ไม่สำเร็จ', err.message, 'coral');
+    showToast('เชื่อมต่อ Backend ไม่สำเร็จ', err.message, 'neg');
   }
 
   await Promise.all([loadAnalytics(), loadLivePrices()]);
   connectWebSocket();
-
-  // Refresh public tickers every 30 seconds
   setInterval(loadLivePrices, 30000);
 }
 

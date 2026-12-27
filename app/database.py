@@ -16,9 +16,10 @@ import os
 import sqlite3
 import sys
 import threading
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from engine.rebalancer import ExecutedOrder, PortfolioState, RebalancerConfig
 
@@ -84,7 +85,11 @@ def update_local_env(updates: Dict[str, str], env_path: Path = ENV_FILE_PATH) ->
     """Persist secret keys into local .env (replaces legacy Notepad config.ini!)."""
     existing = read_local_env(env_path)
     for k, v in updates.items():
-        if v is not None:
+        if v is None:
+            continue
+        if v == "":
+            existing.pop(k, None)
+        else:
             existing[k] = v
     lines = [
         "# StupidBot Studio V2 — Local Environment Secrets (Auto-managed by Web Settings UI)",
@@ -114,8 +119,19 @@ class Database:
         conn.execute("PRAGMA journal_mode=WAL;")
         return conn
 
+    @contextmanager
+    def _session(self) -> Iterator[sqlite3.Connection]:
+        """Thread-safe SQLite session that always commits/rolls back and closes the handle."""
+        with self._lock:
+            conn = self._connect()
+            try:
+                with conn:
+                    yield conn
+            finally:
+                conn.close()
+
     def _init_schema(self) -> None:
-        with self._lock, self._connect() as conn:
+        with self._session() as conn:
             conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS bot_config (
@@ -191,7 +207,7 @@ class Database:
 
     # --- Bot Config ---
     def load_config(self) -> RebalancerConfig:
-        with self._lock, self._connect() as conn:
+        with self._session() as conn:
             row = conn.execute("SELECT payload_json FROM bot_config WHERE id = 1").fetchone()
             if not row:
                 cfg = RebalancerConfig()
@@ -235,7 +251,7 @@ class Database:
             "partial_tp_enabled": cfg.partial_tp_enabled,
             "partial_tp_pct": cfg.partial_tp_pct,
         }
-        with self._lock, self._connect() as conn:
+        with self._session() as conn:
             conn.execute(
                 """
                 INSERT INTO bot_config (id, payload_json, updated_at)
@@ -248,7 +264,7 @@ class Database:
 
     # --- Portfolio State ---
     def load_portfolio_state(self) -> Optional[Tuple[PortfolioState, int, bool, int]]:
-        with self._lock, self._connect() as conn:
+        with self._session() as conn:
             row = conn.execute("SELECT * FROM portfolio_state WHERE id = 1").fetchone()
             if not row:
                 return None
@@ -272,7 +288,7 @@ class Database:
         is_running: bool,
         speed_multiplier: int,
     ) -> None:
-        with self._lock, self._connect() as conn:
+        with self._session() as conn:
             conn.execute(
                 """
                 INSERT INTO portfolio_state (
@@ -317,7 +333,7 @@ class Database:
     def record_trades(self, orders: List[ExecutedOrder], mode: str = "paper") -> None:
         if not orders:
             return
-        with self._lock, self._connect() as conn:
+        with self._session() as conn:
             conn.executemany(
                 """
                 INSERT INTO trades (
@@ -366,12 +382,49 @@ class Database:
         query += " ORDER BY id DESC LIMIT ?"
         params.append(max(1, min(limit, 5000)))
 
-        with self._lock, self._connect() as conn:
+        with self._session() as conn:
             rows = conn.execute(query, params).fetchall()
             return [dict(r) for r in rows]
 
+    def get_trades_summary(
+        self,
+        symbol: Optional[str] = None,
+        side: Optional[str] = None,
+        search: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Exact aggregate stats over ALL matching trades (never truncated by page limit)."""
+        query = (
+            "SELECT COUNT(*) AS total_count, "
+            "COALESCE(SUM(quote_amount), 0.0) AS total_volume_usd, "
+            "COALESCE(SUM(fee), 0.0) AS total_fees_usd, "
+            "COALESCE(SUM(CASE WHEN UPPER(side) = 'BUY' THEN 1 ELSE 0 END), 0) AS buy_count, "
+            "COALESCE(SUM(CASE WHEN UPPER(side) = 'SELL' THEN 1 ELSE 0 END), 0) AS sell_count "
+            "FROM trades WHERE 1=1"
+        )
+        params: List[Any] = []
+        if symbol and symbol.upper() != "ALL":
+            query += " AND UPPER(symbol) = ?"
+            params.append(symbol.upper())
+        if side and side.upper() != "ALL":
+            query += " AND UPPER(side) = ?"
+            params.append(side.upper())
+        if search:
+            like = f"%{search.strip()}%"
+            query += " AND (symbol LIKE ? OR reason LIKE ? OR side LIKE ? OR timestamp LIKE ?)"
+            params.extend([like, like, like, like])
+
+        with self._session() as conn:
+            row = conn.execute(query, params).fetchone()
+            return {
+                "total_count": int(row["total_count"]),
+                "total_volume_usd": round(float(row["total_volume_usd"]), 2),
+                "total_fees_usd": round(float(row["total_fees_usd"]), 4),
+                "buy_count": int(row["buy_count"]),
+                "sell_count": int(row["sell_count"]),
+            }
+
     def clear_runtime_history(self) -> None:
-        with self._lock, self._connect() as conn:
+        with self._session() as conn:
             conn.execute("DELETE FROM trades")
             conn.execute("DELETE FROM equity_history")
             conn.execute("DELETE FROM activity_logs")
@@ -386,7 +439,7 @@ class Database:
         prices: Dict[str, float],
         defensive_mode: bool,
     ) -> None:
-        with self._lock, self._connect() as conn:
+        with self._session() as conn:
             conn.execute(
                 """
                 INSERT INTO equity_history (
@@ -414,7 +467,7 @@ class Database:
             )
 
     def get_equity_history(self, limit: int = 240) -> List[Dict[str, Any]]:
-        with self._lock, self._connect() as conn:
+        with self._session() as conn:
             rows = conn.execute(
                 "SELECT * FROM equity_history ORDER BY id DESC LIMIT ?", (limit,)
             ).fetchall()
@@ -423,7 +476,7 @@ class Database:
     # --- Activity Logs ---
     def add_activity(self, level: str, title: str, detail: str) -> Dict[str, Any]:
         ts = self._now_iso()
-        with self._lock, self._connect() as conn:
+        with self._session() as conn:
             cur = conn.execute(
                 "INSERT INTO activity_logs (timestamp, level, title, detail) VALUES (?, ?, ?, ?)",
                 (ts, level, title, detail),
@@ -443,7 +496,7 @@ class Database:
             }
 
     def get_activities(self, limit: int = 30) -> List[Dict[str, Any]]:
-        with self._lock, self._connect() as conn:
+        with self._session() as conn:
             rows = conn.execute(
                 "SELECT * FROM activity_logs ORDER BY id DESC LIMIT ?", (limit,)
             ).fetchall()
@@ -459,7 +512,7 @@ class Database:
             "webhook_enabled": False,
             "notify_on_trade": True,
         }
-        with self._lock, self._connect() as conn:
+        with self._session() as conn:
             row = conn.execute("SELECT payload_json FROM app_settings WHERE id = 1").fetchone()
             if row:
                 stored = json.loads(row["payload_json"])
@@ -467,7 +520,7 @@ class Database:
         return defaults
 
     def save_settings(self, settings: Dict[str, Any]) -> None:
-        with self._lock, self._connect() as conn:
+        with self._session() as conn:
             conn.execute(
                 """
                 INSERT INTO app_settings (id, payload_json, updated_at)

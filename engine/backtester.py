@@ -17,7 +17,9 @@ Produces all analytics required for the 5 Dashboard ECharts visualizations:
 
 from __future__ import annotations
 
+import copy
 import math
+from collections import OrderedDict
 from dataclasses import asdict
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -380,6 +382,36 @@ def _build_monthly_returns(df: pd.DataFrame, equity: np.ndarray, bh_equity: np.n
     return monthly
 
 
+_BACKTEST_CACHE: "OrderedDict[Tuple[Any, ...], Dict[str, Any]]" = OrderedDict()
+_BACKTEST_CACHE_MAX = 32
+
+
+def _config_cache_key(config: RebalancerConfig, regime: str) -> Tuple[Any, ...]:
+    t = config.normalized_targets()
+    return (
+        regime,
+        round(config.initial_capital, 4),
+        round(t["BTC"], 6),
+        round(t["ETH"], 6),
+        round(t["SOL"], 6),
+        round(t["USDT"], 6),
+        round(config.rebalance_threshold_pct, 4),
+        int(config.check_interval_hours),
+        round(config.trading_fee_pct, 4),
+        round(config.slippage_pct, 4),
+        round(config.min_trade_usd, 4),
+        bool(config.ema200_filter_enabled),
+        round(config.defensive_usdt_pct, 4),
+        round(config.ema200_hysteresis_pct, 4),
+        bool(config.trailing_stop_enabled),
+        round(config.trailing_stop_pct, 4),
+        round(config.trailing_stop_sell_ratio, 4),
+        bool(config.partial_tp_enabled),
+        round(config.partial_tp_pct, 4),
+        round(config.partial_tp_sell_ratio, 4),
+    )
+
+
 def run_backtest(
     config: RebalancerConfig,
     regime: RegimeName = "all",
@@ -389,6 +421,14 @@ def run_backtest(
     Execute full comparative strategy backtest and return structured analytics payload
     ready for REST API and ECharts rendering.
     """
+    cache_key: Optional[Tuple[Any, ...]] = None
+    if custom_df is None:
+        cache_key = _config_cache_key(config, regime)
+        cached = _BACKTEST_CACHE.get(cache_key)
+        if cached is not None:
+            _BACKTEST_CACHE.move_to_end(cache_key)
+            return copy.deepcopy(cached)
+
     df = custom_df.reset_index(drop=True) if custom_df is not None else get_regime_slice(regime)
     if df.empty:
         raise ValueError("Market dataset cannot be empty")
@@ -448,38 +488,35 @@ def run_backtest(
         2,
     )
     fees_usd = round(float(primary_meta["total_fees_paid"]), 2)
-    cash_buffer_usd = round(
-        cap * config.normalized_targets()["USDT"] * 0.02, 2
-    )  # stable liquidity cushion anchor
 
     donut_attribution = [
         {
-            "name": "Market Trend (ตลาดหลัก)",
+            "name": "Market Trend",
             "key": "market_trend",
-            "value": round(max(abs(market_trend_usd), 50.0), 2),
+            "value": round(max(abs(market_trend_usd), 25.0), 2),
             "signed_usd": market_trend_usd,
-            "color": "#2563EB",
+            "color": "#1E40AF",
         },
         {
-            "name": "Rebalance Alpha (กำไรรีบาลานซ์)",
+            "name": "Rebalance Alpha",
             "key": "rebalance_alpha",
-            "value": round(max(abs(rebalance_alpha_usd), 40.0), 2),
+            "value": round(max(abs(rebalance_alpha_usd), 15.0), 2),
             "signed_usd": rebalance_alpha_usd,
-            "color": "#10B981",
+            "color": "#0F766E",
         },
         {
-            "name": "EMA200 Shield & Cash (เกราะป้องกัน)",
+            "name": "EMA200 Shield",
             "key": "defensive_shield",
-            "value": round(max(abs(ema_shield_usd) + cash_buffer_usd, 35.0), 2),
+            "value": round(abs(ema_shield_usd), 2) if config.ema200_filter_enabled else 0.0,
             "signed_usd": round(ema_shield_usd, 2),
-            "color": "#38BDF8",
+            "color": "#475569",
         },
         {
-            "name": "Trading Fees & Slippage (ค่าธรรมเนียม)",
+            "name": "Fees & Slippage",
             "key": "trading_fees",
-            "value": round(max(fees_usd, 10.0), 2),
+            "value": round(fees_usd, 2),
             "signed_usd": -fees_usd,
-            "color": "#F59E0B",
+            "color": "#B45309",
         },
     ]
 
@@ -538,7 +575,7 @@ def run_backtest(
     regime_benchmarks = _build_regime_benchmarks(config)
     monthly_returns = _build_monthly_returns(df, primary_eq, bh_eq)
 
-    return {
+    result = {
         "regime": regime,
         "total_bars": total_hours,
         "days": round(total_hours / 24.0, 1),
@@ -570,3 +607,8 @@ def run_backtest(
         "monthly_returns": monthly_returns,
         "recent_trades": [asdict(o) for o in primary_orders[-120:][::-1]],
     }
+    if cache_key is not None:
+        _BACKTEST_CACHE[cache_key] = copy.deepcopy(result)
+        while len(_BACKTEST_CACHE) > _BACKTEST_CACHE_MAX:
+            _BACKTEST_CACHE.popitem(last=False)
+    return result

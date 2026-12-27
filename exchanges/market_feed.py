@@ -5,6 +5,7 @@ with automatic short-TTL caching and seamless offline fallback to bundled market
 
 from __future__ import annotations
 
+import asyncio
 import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
@@ -15,7 +16,7 @@ import pandas as pd
 from data.market_data import get_tick_snapshot
 
 _PRICE_CACHE: Tuple[float, Dict[str, Any]] = (0.0, {})
-CACHE_TTL_SEC = 15.0
+CACHE_TTL_SEC = 30.0
 
 BINANCE_TICKER_URL = "https://api.binance.com/api/v3/ticker/24hr"
 BINANCE_KLINES_URL = "https://api.binance.com/api/v3/klines"
@@ -36,47 +37,49 @@ async def fetch_live_prices(force_refresh: bool = False) -> Dict[str, Any]:
     bitkub_thb: Dict[str, Dict[str, float]] = {}
     sources_online: List[str] = []
 
-    async with httpx.AsyncClient(timeout=3.5) as client:
-        # 1. Binance public USDT spot tickers
-        try:
-            resp = await client.get(
-                BINANCE_TICKER_URL,
-                params={"symbols": '["BTCUSDT","ETHUSDT","SOLUSDT"]'},
-            )
-            if resp.is_success:
-                for item in resp.json():
-                    sym = str(item.get("symbol", "")).replace("USDT", "")
-                    if sym in ("BTC", "ETH", "SOL"):
-                        binance_prices[sym] = {
-                            "price_usd": round(float(item["lastPrice"]), 2),
-                            "change_24h_pct": round(float(item["priceChangePercent"]), 2),
-                            "volume_24h_usd": round(float(item.get("quoteVolume", 0.0)), 2),
-                        }
-                if len(binance_prices) == 3:
-                    sources_online.append("binance")
-        except Exception:
-            pass
+    async with httpx.AsyncClient(timeout=3.0) as client:
+        async def _get_binance() -> None:
+            try:
+                resp = await client.get(
+                    BINANCE_TICKER_URL,
+                    params={"symbols": '["BTCUSDT","ETHUSDT","SOLUSDT"]'},
+                )
+                if resp.is_success:
+                    for item in resp.json():
+                        sym = str(item.get("symbol", "")).replace("USDT", "")
+                        if sym in ("BTC", "ETH", "SOL"):
+                            binance_prices[sym] = {
+                                "price_usd": round(float(item["lastPrice"]), 2),
+                                "change_24h_pct": round(float(item["priceChangePercent"]), 2),
+                                "volume_24h_usd": round(float(item.get("quoteVolume", 0.0)), 2),
+                            }
+                    if len(binance_prices) == 3:
+                        sources_online.append("binance")
+            except Exception:
+                pass
 
-        # 2. Bitkub public THB spot tickers
-        try:
-            resp = await client.get(BITKUB_TICKER_URL)
-            if resp.is_success:
-                data = resp.json()
-                for sym, bk_key in [("BTC", "THB_BTC"), ("ETH", "THB_ETH"), ("SOL", "THB_SOL"), ("USDT", "THB_USDT")]:
-                    if bk_key in data:
-                        row = data[bk_key]
-                        bitkub_thb[sym] = {
-                            "price_thb": round(float(row.get("last", 0.0)), 2),
-                            "change_24h_pct": round(float(row.get("percentChange", 0.0)), 2),
-                        }
-                if bitkub_thb:
-                    sources_online.append("bitkub")
-        except Exception:
-            pass
+        async def _get_bitkub() -> None:
+            try:
+                resp = await client.get(BITKUB_TICKER_URL)
+                if resp.is_success:
+                    data = resp.json()
+                    for sym, bk_key in [("BTC", "THB_BTC"), ("ETH", "THB_ETH"), ("SOL", "THB_SOL"), ("USDT", "THB_USDT")]:
+                        if bk_key in data:
+                            row = data[bk_key]
+                            bitkub_thb[sym] = {
+                                "price_thb": round(float(row.get("last", 0.0)), 2),
+                                "change_24h_pct": round(float(row.get("percentChange", 0.0)), 2),
+                            }
+                    if bitkub_thb:
+                        sources_online.append("bitkub")
+            except Exception:
+                pass
+
+        await asyncio.gather(_get_binance(), _get_bitkub())
 
     # Fallback snapshot if Binance is offline
     fallback = get_tick_snapshot(1800)
-    usd_thb_rate = bitkub_thb.get("USDT", {}).get("price_thb", 34.50)
+    usd_thb_rate = bitkub_thb.get("USDT", {}).get("price_thb") or 34.50
 
     unified: Dict[str, Dict[str, Any]] = {}
     for sym in ("BTC", "ETH", "SOL", "USDT"):
@@ -144,8 +147,11 @@ async def fetch_binance_hourly_dataframe(limit: int = 500) -> Optional[pd.DataFr
                 series[sym] = [(int(r[0]), float(r[4])) for r in rows]
 
         n = min(len(series["BTC"]), len(series["ETH"]), len(series["SOL"]))
+        btc_rows = series["BTC"][-n:]
+        eth_rows = series["ETH"][-n:]
+        sol_rows = series["SOL"][-n:]
         timestamps = [
-            datetime.fromtimestamp(series["BTC"][i][0] / 1000.0, tz=timezone.utc)
+            datetime.fromtimestamp(btc_rows[i][0] / 1000.0, tz=timezone.utc)
             for i in range(n)
         ]
         df = pd.DataFrame(
@@ -154,9 +160,9 @@ async def fetch_binance_hourly_dataframe(limit: int = 500) -> Optional[pd.DataFr
                 "day_of_week": [ts.weekday() for ts in timestamps],
                 "hour": [ts.hour for ts in timestamps],
                 "regime": ["live_binance"] * n,
-                "BTC": [series["BTC"][i][1] for i in range(n)],
-                "ETH": [series["ETH"][i][1] for i in range(n)],
-                "SOL": [series["SOL"][i][1] for i in range(n)],
+                "BTC": [btc_rows[i][1] for i in range(n)],
+                "ETH": [eth_rows[i][1] for i in range(n)],
+                "SOL": [sol_rows[i][1] for i in range(n)],
                 "USDT": [1.0] * n,
             }
         )

@@ -298,6 +298,31 @@ class BotRuntime:
             "status": status_payload,
         }
         await self.broadcast(event)
+
+        # Dispatch live alerts asynchronously when user enabled any notification channel
+        if executed_orders_dicts and settings.get("notify_on_trade", True):
+            ncfg = self._build_notifier_config()
+            if ncfg.telegram_enabled or ncfg.discord_enabled or ncfg.webhook_enabled:
+                first_o = executed_orders_dicts[0]
+                msg = self.notifier.build_trade_message(
+                    symbol=str(first_o["symbol"]),
+                    side=str(first_o["side"]),
+                    quote_amount=float(first_o["quote_amount"]),
+                    price=float(first_o["price"]),
+                    fee=float(first_o["fee"]),
+                    reason=str(first_o["reason"]),
+                    portfolio_value=float(first_o["portfolio_value_after"]),
+                    mode=str(mode).upper(),
+                )
+                asyncio.create_task(
+                    self.notifier.send(
+                        cfg=ncfg,
+                        title=f"StupidBot Studio V2 — {first_o['side']} {first_o['symbol']}",
+                        message=msg,
+                        dry_run=False,
+                    )
+                )
+
         return event
 
     def build_status_payload(self) -> Dict[str, Any]:
@@ -546,7 +571,11 @@ def create_app(
         index_file = STATIC_DIR / "index.html"
         if not index_file.exists():
             return HTMLResponse("<h1>StupidBot Studio V2</h1><p>UI static/index.html missing.</p>")
-        return FileResponse(str(index_file), media_type="text/html; charset=utf-8")
+        return FileResponse(
+            str(index_file),
+            media_type="text/html; charset=utf-8",
+            headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+        )
 
     # --- Core Health & Status APIs ---
     @application.get("/api/health")
@@ -618,6 +647,17 @@ def create_app(
         await runtime.broadcast({"type": "bot_started", "status": status})
         return {"ok": True, "status": status}
 
+    @application.post("/api/bot/speed")
+    async def api_bot_speed(payload: BotStartRequest):
+        async with runtime._lock:
+            runtime.speed_multiplier = payload.speed_multiplier
+            database.save_portfolio_state(
+                runtime.state, runtime.tick_index, runtime.is_running, runtime.speed_multiplier
+            )
+        status = runtime.build_status_payload()
+        await runtime.broadcast({"type": "speed_updated", "status": status})
+        return {"ok": True, "status": status}
+
     @application.post("/api/bot/stop")
     async def api_bot_stop():
         async with runtime._lock:
@@ -678,10 +718,11 @@ def create_app(
                 actual_regime = "all"
                 data_source = "bundled_180d_fallback"
 
-        result = run_backtest(
+        result = await asyncio.to_thread(
+            run_backtest,
             cfg,
-            regime=actual_regime if actual_regime != "live_binance" else "all",  # type: ignore[arg-type]
-            custom_df=custom_df,
+            actual_regime if actual_regime != "live_binance" else "all",  # type: ignore[arg-type]
+            custom_df,
         )
         result["data_source"] = data_source
         return {"ok": True, **result}
@@ -690,7 +731,7 @@ def create_app(
     async def api_analytics(
         regime: str = Query("all", pattern="^(all|bull|sideways|bear)$"),
     ):
-        result = run_backtest(runtime.config, regime=regime)  # type: ignore[arg-type]
+        result = await asyncio.to_thread(run_backtest, runtime.config, regime)  # type: ignore[arg-type]
         status = runtime.build_status_payload()
         # Inject live current portfolio weights alongside target weights for the Overview Pie Chart
         live_pie = [
@@ -715,18 +756,16 @@ def create_app(
         limit: int = Query(200, ge=1, le=2000),
     ):
         trades = database.get_trades(symbol=symbol, side=side, search=search, limit=limit)
-        total_volume = round(sum(float(t["quote_amount"]) for t in trades), 2)
-        total_fees = round(sum(float(t["fee"]) for t in trades), 4)
-        buy_count = sum(1 for t in trades if t["side"] == "BUY")
-        sell_count = sum(1 for t in trades if t["side"] == "SELL")
+        agg = database.get_trades_summary(symbol=symbol, side=side, search=search)
         return {
             "ok": True,
-            "count": len(trades),
+            "count": agg["total_count"],
+            "returned_count": len(trades),
             "summary": {
-                "total_volume_usd": total_volume,
-                "total_fees_usd": total_fees,
-                "buy_count": buy_count,
-                "sell_count": sell_count,
+                "total_volume_usd": agg["total_volume_usd"],
+                "total_fees_usd": agg["total_fees_usd"],
+                "buy_count": agg["buy_count"],
+                "sell_count": agg["sell_count"],
             },
             "trades": trades,
         }
@@ -840,8 +879,13 @@ def create_app(
             "GENERIC_WEBHOOK_URL": payload.generic_webhook_url,
         }
         for env_key, val in mapping.items():
-            if val is not None and val.strip() != "" and "****" not in val:
-                env_updates[env_key] = val.strip()
+            if val is None or "****" in val:
+                continue
+            cleaned = val.strip()
+            if env_key == "TELEGRAM_CHAT_ID":
+                env_updates[env_key] = cleaned
+            elif cleaned != "":
+                env_updates[env_key] = cleaned
 
         if env_updates:
             update_local_env(env_updates, env_path=resolved_env_path)
@@ -851,6 +895,7 @@ def create_app(
             "Settings & Alerts Saved",
             f"Mode: {payload.exchange_mode} (Dry-Run Lock: {'ON' if payload.dry_run_lock else 'OFF'})",
         )
+        await runtime.broadcast({"type": "settings_updated", "status": runtime.build_status_payload()})
         return await api_get_settings()
 
     @application.post("/api/notify/test")
@@ -863,13 +908,13 @@ def create_app(
             quote_amount=320.50,
             price=status["ema200_status"]["btc_price"],
             fee=0.32,
-            reason="Test Alert from StupidBot Studio V2 Settings UI",
+            reason="Test Alert from StupidBot Studio V2 Settings",
             portfolio_value=status["portfolio"]["equity_usd"],
             mode=status["exchange_mode"].upper(),
         )
         return await runtime.notifier.send(
             cfg=cfg,
-            title="🤖 StupidBot Studio V2 — Test Alert",
+            title="StupidBot Studio V2 — Test Alert",
             message=msg,
             dry_run=payload.dry_run,
             channels=payload.channels,

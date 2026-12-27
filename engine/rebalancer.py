@@ -75,6 +75,7 @@ class PortfolioState:
     total_fees_paid: float = 0.0
     trailing_stop_hits: int = 0
     partial_tp_hits: int = 0
+    buy_cooldown_bars: Dict[str, int] = field(default_factory=dict)
 
     def equity(self, prices: Dict[str, float]) -> float:
         return float(
@@ -299,17 +300,20 @@ def evaluate_and_rebalance(
     current_equity = state.equity(prices)
     state.peak_equity = max(state.peak_equity, current_equity)
 
-    # 1. Update trailing peaks
+    # 1. Update trailing peaks and decrement per-asset buy cooldowns
     for asset in RISK_ASSETS:
         p = float(prices.get(asset, 0.0))
         if p > 0:
             state.trailing_peaks[asset] = max(state.trailing_peaks.get(asset, p), p)
+        cd = state.buy_cooldown_bars.get(asset, 0)
+        if cd > 1:
+            state.buy_cooldown_bars[asset] = cd - 1
+        elif cd == 1:
+            state.buy_cooldown_bars.pop(asset, None)
 
     effective_targets, defensive_now = compute_effective_targets(
         config, prices, ema200, currently_defensive=state.defensive_mode
     )
-    defensive_flipped = defensive_now != state.defensive_mode
-    state.defensive_mode = defensive_now
 
     # 2. Partial Take-Profit check
     if config.partial_tp_enabled and config.partial_tp_pct > 0:
@@ -342,6 +346,8 @@ def evaluate_and_rebalance(
                     state.partial_tp_hits += 1
                     # Advance entry price upward so TP doesn't fire every consecutive bar
                     state.avg_entry_prices[asset] = price
+                    # Prevent immediate rebalance whipsaw re-buying what TP just locked
+                    state.buy_cooldown_bars[asset] = 12
 
     # 3. Trailing Stop check
     if config.trailing_stop_enabled and config.trailing_stop_pct > 0:
@@ -374,20 +380,45 @@ def evaluate_and_rebalance(
                     state.trailing_stop_hits += 1
                     state.trailing_peaks[asset] = price
                     state.avg_entry_prices[asset] = price
+                    state.buy_cooldown_bars[asset] = 12
 
     if not allow_rebalance:
         return orders
+
+    # Update EMA200 defensive mode only on rebalance-eligible bars so regime flips are never silently dropped
+    defensive_flipped = defensive_now != state.defensive_mode
+    state.defensive_mode = defensive_now
+    if defensive_flipped and not defensive_now:
+        state.buy_cooldown_bars.clear()
 
     # 4. Smart Threshold Rebalancing (or EMA200 Regime Shift)
     current_weights = state.weights(prices)
     max_drift = calculate_max_drift_pct(current_weights, effective_targets)
 
-    # Avoid fighting a just-fired trailing stop on the exact same bar
-    just_stopped_symbols = {
-        o.symbol for o in orders if o.reason.startswith("Trailing Stop")
+    # Avoid fighting a just-fired trailing stop or partial take-profit
+    just_trimmed_symbols = {
+        o.symbol
+        for o in orders
+        if o.reason.startswith(("Trailing Stop", "Partial Take-Profit"))
+    }
+    cooling_symbols = {
+        a for a in RISK_ASSETS
+        if a in just_trimmed_symbols or state.buy_cooldown_bars.get(a, 0) > 0
     }
 
-    should_rebalance = (max_drift >= config.rebalance_threshold_pct) or defensive_flipped
+    # Intentional cash held during a post-TP/TS cooldown must not trigger hourly
+    # micro-rebalances on other assets that haven't breached threshold themselves.
+    if cooling_symbols:
+        actionable_drifts = [
+            abs(current_weights.get(a, 0.0) - effective_targets.get(a, 0.0)) * 100.0
+            for a in RISK_ASSETS
+            if not (a in cooling_symbols and current_weights.get(a, 0.0) < effective_targets.get(a, 0.0))
+        ]
+        trigger_drift = max(actionable_drifts) if actionable_drifts else 0.0
+    else:
+        trigger_drift = max_drift
+
+    should_rebalance = (trigger_drift >= config.rebalance_threshold_pct) or defensive_flipped
     if not should_rebalance:
         return orders
 
@@ -404,7 +435,7 @@ def evaluate_and_rebalance(
         if delta_usd < 0:
             sells.append((asset, abs(delta_usd)))
         else:
-            if asset not in just_stopped_symbols:
+            if asset not in cooling_symbols:
                 buys.append((asset, delta_usd))
 
     if not sells and not buys:
