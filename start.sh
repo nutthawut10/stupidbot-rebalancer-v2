@@ -2,7 +2,7 @@
 set -euo pipefail
 
 echo "====================================================================="
-echo "  StupidBot Studio — Smart Rebalancing Bot V2 (Open-Source)"
+echo "  StupidBot Studio v2.1.0 — Smart Rebalancing Bot (Open-Source MIT)"
 echo "  Powered by Stupid Bot Channel (@nutthawut10)"
 echo "====================================================================="
 
@@ -23,11 +23,5 @@ echo "[2/3] Installing dependencies..."
 python -m pip install --quiet --upgrade pip
 python -m pip install --quiet -r requirements.txt
 
-echo "[3/3] Opening http://127.0.0.1:8000 ..."
-if command -v open >/dev/null 2>&1; then
-  (sleep 2 && open "http://127.0.0.1:8000") &
-elif command -v xdg-open >/dev/null 2>&1; then
-  (sleep 2 && xdg-open "http://127.0.0.1:8000") &
-fi
-
-exec python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+echo "[3/3] Launching StupidBot Studio v2.1.0 on http://127.0.0.1:8000 ..."
+exec python launcher.py

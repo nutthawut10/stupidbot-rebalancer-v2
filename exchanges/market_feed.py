@@ -125,19 +125,27 @@ async def fetch_live_prices(force_refresh: bool = False) -> Dict[str, Any]:
     return payload
 
 
-async def fetch_binance_hourly_dataframe(limit: int = 500) -> Optional[pd.DataFrame]:
+ALLOWED_KLINE_INTERVALS = frozenset({"1h"})
+
+
+async def fetch_binance_hourly_dataframe(
+    limit: int = 500,
+    interval: str = "1h",
+) -> Optional[pd.DataFrame]:
     """
     Fetch real recent hourly klines from Binance for BTCUSDT, ETHUSDT, SOLUSDT
     to optionally run Backtest Lab on live exchange history!
     Returns None if offline or rate-limited so caller gracefully falls back.
     """
+    if interval not in ALLOWED_KLINE_INTERVALS:
+        raise ValueError(f"Unsupported timeframe '{interval}'. Allowed: {sorted(ALLOWED_KLINE_INTERVALS)}")
     try:
         async with httpx.AsyncClient(timeout=4.5) as client:
             series: Dict[str, List[Tuple[int, float]]] = {}
             for sym in ("BTC", "ETH", "SOL"):
                 resp = await client.get(
                     BINANCE_KLINES_URL,
-                    params={"symbol": f"{sym}USDT", "interval": "1h", "limit": min(limit, 1000)},
+                    params={"symbol": f"{sym}USDT", "interval": interval, "limit": min(max(limit, 220), 1000)},
                 )
                 if not resp.is_success:
                     return None

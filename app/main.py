@@ -17,7 +17,7 @@ import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Literal, Optional, Set
 
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
@@ -25,6 +25,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
+from app import APP_CHANNEL, APP_TITLE, APP_VERSION
 from app.database import (
     BASE_DIR,
     BUNDLE_DIR,
@@ -61,6 +62,46 @@ from exchanges.market_feed import fetch_binance_hourly_dataframe, fetch_live_pri
 
 STATIC_DIR = BUNDLE_DIR / "static"
 BRAND_DIR = BUNDLE_DIR / "brand"
+
+ALLOWED_TRADE_SYMBOLS = frozenset({"ALL", "BTC", "ETH", "SOL", "USDT"})
+ALLOWED_TRADE_SIDES = frozenset({"ALL", "BUY", "SELL"})
+ALLOWED_BRAND_EXTS = frozenset({".svg", ".png", ".ico", ".json"})
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _csv_safe_cell(value: Any) -> Any:
+    """Neutralize spreadsheet formula injection (= + - @ \\t \\r) on string CSV cells."""
+    if isinstance(value, (int, float)):
+        return value
+    text = "" if value is None else str(value)
+    stripped = text.lstrip(" ")
+    if stripped and stripped[0] in _CSV_FORMULA_PREFIXES:
+        return "'" + text
+    return text
+
+
+def _validate_trade_filters(
+    symbol: Optional[str],
+    side: Optional[str],
+) -> tuple[Optional[str], Optional[str]]:
+    """Enforce strict allowlists for trade query symbol & side filters (returns 422 on invalid input)."""
+    norm_sym: Optional[str] = None
+    norm_side: Optional[str] = None
+    if symbol is not None and symbol.strip() != "":
+        norm_sym = symbol.strip().upper()
+        if norm_sym not in ALLOWED_TRADE_SYMBOLS:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Invalid symbol '{symbol}'. Allowed: {sorted(ALLOWED_TRADE_SYMBOLS)}",
+            )
+    if side is not None and side.strip() != "":
+        norm_side = side.strip().upper()
+        if norm_side not in ALLOWED_TRADE_SIDES:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Invalid side '{side}'. Allowed: {sorted(ALLOWED_TRADE_SIDES)}",
+            )
+    return norm_sym, norm_side
 
 # Clean inline fallback SVGs served if brand-designer's files are not yet on disk
 FALLBACK_SVGS: Dict[str, str] = {
@@ -115,6 +156,7 @@ class BotRuntime:
         self.state: PortfolioState = self._load_or_seed_state()
         self._ws_clients: Set[WebSocket] = set()
         self._sse_queues: Set[asyncio.Queue] = set()
+        self._bg_tasks: Set[asyncio.Task[Any]] = set()
         self._loop_task: Optional[asyncio.Task] = None
         self._lock = asyncio.Lock()
 
@@ -160,7 +202,7 @@ class BotRuntime:
 
         self.db.add_activity(
             "info",
-            "StupidBot Studio V2 Initialized",
+            f"StupidBot Studio v{APP_VERSION} Initialized",
             f"Paper portfolio started with ${initial_capital:,.2f} (100% Safe Paper Mode).",
         )
 
@@ -314,14 +356,16 @@ class BotRuntime:
                     portfolio_value=float(first_o["portfolio_value_after"]),
                     mode=str(mode).upper(),
                 )
-                asyncio.create_task(
+                task = asyncio.create_task(
                     self.notifier.send(
                         cfg=ncfg,
-                        title=f"StupidBot Studio V2 — {first_o['side']} {first_o['symbol']}",
+                        title=f"StupidBot Studio v{APP_VERSION} — {first_o['side']} {first_o['symbol']}",
                         message=msg,
                         dry_run=False,
                     )
                 )
+                self._bg_tasks.add(task)
+                task.add_done_callback(self._bg_tasks.discard)
 
         return event
 
@@ -458,6 +502,10 @@ class BotRuntime:
                 await self._loop_task
             except asyncio.CancelledError:
                 pass
+        for task in list(self._bg_tasks):
+            if not task.done():
+                task.cancel()
+        self._bg_tasks.clear()
 
     async def _runner(self) -> None:
         while True:
@@ -511,9 +559,9 @@ def create_app(
         await runtime.stop_background_loop()
 
     application = FastAPI(
-        title="StupidBot Studio — Smart Rebalancing Bot V2",
-        description="Open-Source Smart Crypto Rebalancing Bot with EMA 200 Shield, Trailing Stop, Backtest Lab & Clean Bright Web UI by Stupid Bot Channel (@nutthawut10).",
-        version="2.0.0",
+        title=f"{APP_TITLE} v{APP_VERSION}",
+        description="Open-Source Smart Crypto Rebalancing Bot with EMA 200 Shield, Trailing Stop, Backtest Lab & Swiss-Modern Web UI by Stupid Bot Channel (@nutthawut10).",
+        version=APP_VERSION,
         lifespan=lifespan,
     )
     application.state.db = database
@@ -528,10 +576,10 @@ def create_app(
 
     application.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_origin_regex=r"^https?://(127\.0\.0\.1|localhost)(:\d+)?$",
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "PUT", "OPTIONS"],
+        allow_headers=["Content-Type", "Accept"],
     )
 
     if STATIC_DIR.exists():
@@ -541,7 +589,15 @@ def create_app(
     @application.get("/brand/{filename}")
     async def serve_brand_asset(filename: str):
         safe_name = Path(filename).name
-        target = BRAND_DIR / safe_name
+        if not safe_name or safe_name != filename or Path(safe_name).suffix.lower() not in ALLOWED_BRAND_EXTS:
+            raise HTTPException(status_code=404, detail="Brand asset not found")
+        target = (BRAND_DIR / safe_name).resolve()
+        try:
+            brand_root = BRAND_DIR.resolve()
+            if target.parent != brand_root:
+                raise HTTPException(status_code=404, detail="Brand asset not found")
+        except OSError:
+            raise HTTPException(status_code=404, detail="Brand asset not found")
         if target.exists() and target.is_file():
             media = (
                 "image/svg+xml"
@@ -561,6 +617,9 @@ def create_app(
 
     @application.get("/favicon.ico")
     async def favicon():
+        ico = BRAND_DIR / "stupidbot-logo.ico"
+        if ico.exists():
+            return FileResponse(str(ico), media_type="image/x-icon")
         fav = BRAND_DIR / "favicon.svg"
         if fav.exists():
             return FileResponse(str(fav), media_type="image/svg+xml")
@@ -570,7 +629,7 @@ def create_app(
     async def index():
         index_file = STATIC_DIR / "index.html"
         if not index_file.exists():
-            return HTMLResponse("<h1>StupidBot Studio V2</h1><p>UI static/index.html missing.</p>")
+            return HTMLResponse(f"<h1>StupidBot Studio v{APP_VERSION}</h1><p>UI static/index.html missing.</p>")
         return FileResponse(
             str(index_file),
             media_type="text/html; charset=utf-8",
@@ -582,19 +641,21 @@ def create_app(
     async def api_health():
         return {
             "ok": True,
-            "app": "StupidBot Studio — Smart Rebalancing Bot V2",
-            "version": "2.0.0",
-            "channel": "Stupid Bot Channel (@nutthawut10)",
+            "app": f"{APP_TITLE} v{APP_VERSION}",
+            "version": APP_VERSION,
+            "channel": APP_CHANNEL,
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
 
     @application.get("/api/status")
     async def api_status():
-        return runtime.build_status_payload()
+        async with runtime._lock:
+            return runtime.build_status_payload()
 
     @application.get("/api/config")
     async def api_get_config():
-        return {"ok": True, "config": runtime.build_status_payload()["config"]}
+        async with runtime._lock:
+            return {"ok": True, "config": runtime.build_status_payload()["config"]}
 
     @application.put("/api/config")
     async def api_update_config(payload: BotConfigPayload):
@@ -677,7 +738,7 @@ def create_app(
     @application.post("/api/bot/reset")
     async def api_bot_reset(payload: BotResetRequest = BotResetRequest()):
         async with runtime._lock:
-            cap = payload.initial_capital or runtime.config.initial_capital
+            cap = payload.initial_capital if payload.initial_capital is not None else runtime.config.initial_capital
             runtime.state = runtime._seed_fresh_portfolio(initial_capital=cap, warmup_ticks=96)
         status = runtime.build_status_payload()
         await runtime.broadcast({"type": "bot_reset", "status": status})
@@ -698,6 +759,7 @@ def create_app(
             check_interval_hours=payload.check_interval_hours,
             trading_fee_pct=payload.trading_fee_pct,
             slippage_pct=payload.slippage_pct,
+            min_trade_usd=payload.min_trade_usd,
             ema200_filter_enabled=payload.ema200_filter_enabled,
             defensive_usdt_pct=payload.defensive_usdt_pct,
             trailing_stop_enabled=payload.trailing_stop_enabled,
@@ -710,7 +772,7 @@ def create_app(
         data_source = "bundled_180d_multi_regime"
 
         if payload.regime == "live_binance":
-            live_df = await fetch_binance_hourly_dataframe(limit=500)
+            live_df = await fetch_binance_hourly_dataframe(limit=500, interval=payload.timeframe)
             if live_df is not None:
                 custom_df = live_df
                 data_source = "binance_live_500h_klines"
@@ -725,14 +787,33 @@ def create_app(
             custom_df,
         )
         result["data_source"] = data_source
+        result["timeframe"] = payload.timeframe
         return {"ok": True, **result}
 
     @application.get("/api/analytics")
     async def api_analytics(
-        regime: str = Query("all", pattern="^(all|bull|sideways|bear)$"),
+        regime: Literal["all", "bull", "sideways", "bear"] = Query("all"),
+        timeframe: Literal["1h"] = Query("1h"),
     ):
-        result = await asyncio.to_thread(run_backtest, runtime.config, regime)  # type: ignore[arg-type]
-        status = runtime.build_status_payload()
+        async with runtime._lock:
+            cfg_snapshot = RebalancerConfig(
+                initial_capital=runtime.config.initial_capital,
+                target_allocations=dict(runtime.config.target_allocations),
+                rebalance_threshold_pct=runtime.config.rebalance_threshold_pct,
+                check_interval_hours=runtime.config.check_interval_hours,
+                trading_fee_pct=runtime.config.trading_fee_pct,
+                slippage_pct=runtime.config.slippage_pct,
+                min_trade_usd=runtime.config.min_trade_usd,
+                ema200_filter_enabled=runtime.config.ema200_filter_enabled,
+                defensive_usdt_pct=runtime.config.defensive_usdt_pct,
+                trailing_stop_enabled=runtime.config.trailing_stop_enabled,
+                trailing_stop_pct=runtime.config.trailing_stop_pct,
+                partial_tp_enabled=runtime.config.partial_tp_enabled,
+                partial_tp_pct=runtime.config.partial_tp_pct,
+            )
+            status = runtime.build_status_payload()
+
+        result = await asyncio.to_thread(run_backtest, cfg_snapshot, regime)  # type: ignore[arg-type]
         # Inject live current portfolio weights alongside target weights for the Overview Pie Chart
         live_pie = [
             {
@@ -745,6 +826,7 @@ def create_app(
             for pos in status["positions"]
         ]
         result["live_allocation_pie"] = live_pie
+        result["timeframe"] = timeframe
         return {"ok": True, **result}
 
     # --- Trade Audit & CSV Export ---
@@ -752,11 +834,12 @@ def create_app(
     async def api_trades(
         symbol: Optional[str] = Query(None),
         side: Optional[str] = Query(None),
-        search: Optional[str] = Query(None),
+        search: Optional[str] = Query(None, max_length=120),
         limit: int = Query(200, ge=1, le=2000),
     ):
-        trades = database.get_trades(symbol=symbol, side=side, search=search, limit=limit)
-        agg = database.get_trades_summary(symbol=symbol, side=side, search=search)
+        norm_sym, norm_side = _validate_trade_filters(symbol, side)
+        trades = database.get_trades(symbol=norm_sym, side=norm_side, search=search, limit=limit)
+        agg = database.get_trades_summary(symbol=norm_sym, side=norm_side, search=search)
         return {
             "ok": True,
             "count": agg["total_count"],
@@ -774,9 +857,10 @@ def create_app(
     async def api_trades_export_csv(
         symbol: Optional[str] = Query(None),
         side: Optional[str] = Query(None),
-        search: Optional[str] = Query(None),
+        search: Optional[str] = Query(None, max_length=120),
     ):
-        trades = database.get_trades(symbol=symbol, side=side, search=search, limit=5000)
+        norm_sym, norm_side = _validate_trade_filters(symbol, side)
+        trades = database.get_trades(symbol=norm_sym, side=norm_side, search=search, limit=5000)
         buf = io.StringIO()
         writer = csv.writer(buf)
         writer.writerow(
@@ -799,19 +883,19 @@ def create_app(
         for t in trades:
             writer.writerow(
                 [
-                    t["id"],
-                    t["timestamp"],
-                    t["symbol"],
-                    t["side"],
-                    t["quantity"],
-                    t["price"],
-                    t["quote_amount"],
-                    t["fee"],
-                    t["drift_before"],
-                    t["reason"],
-                    t["portfolio_value_after"],
-                    t["regime"],
-                    t["mode"],
+                    _csv_safe_cell(t["id"]),
+                    _csv_safe_cell(t["timestamp"]),
+                    _csv_safe_cell(t["symbol"]),
+                    _csv_safe_cell(t["side"]),
+                    _csv_safe_cell(t["quantity"]),
+                    _csv_safe_cell(t["price"]),
+                    _csv_safe_cell(t["quote_amount"]),
+                    _csv_safe_cell(t["fee"]),
+                    _csv_safe_cell(t["drift_before"]),
+                    _csv_safe_cell(t["reason"]),
+                    _csv_safe_cell(t["portfolio_value_after"]),
+                    _csv_safe_cell(t["regime"]),
+                    _csv_safe_cell(t["mode"]),
                 ]
             )
         filename = f"stupidbot_trades_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}.csv"
@@ -908,13 +992,13 @@ def create_app(
             quote_amount=320.50,
             price=status["ema200_status"]["btc_price"],
             fee=0.32,
-            reason="Test Alert from StupidBot Studio V2 Settings",
+            reason=f"Test Alert from StupidBot Studio v{APP_VERSION} Settings",
             portfolio_value=status["portfolio"]["equity_usd"],
             mode=status["exchange_mode"].upper(),
         )
         return await runtime.notifier.send(
             cfg=cfg,
-            title="StupidBot Studio V2 — Test Alert",
+            title=f"StupidBot Studio v{APP_VERSION} — Test Alert",
             message=msg,
             dry_run=payload.dry_run,
             channels=payload.channels,

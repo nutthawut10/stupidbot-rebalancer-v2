@@ -1,8 +1,9 @@
 /* ==========================================================================
-   StupidBot Studio V2 — Frontend Application
-   Swiss-Modern Clean Light Fintech UI + Apache ECharts 5
+   StupidBot Studio v2.1.0 — Frontend Application
+   Swiss-Modern Clean Light Fintech UI + Apache ECharts 5 (Full Data Labels)
    ========================================================================== */
 
+const APP_VERSION = '2.1.0';
 const FONT_FAMILY = 'Prompt, -apple-system, BlinkMacSystemFont, sans-serif';
 
 const PALETTE = {
@@ -58,17 +59,34 @@ function fmtPct(v, showPlus = true) {
   return `${sign}${n.toFixed(2)}%`;
 }
 
+function fmtCompactUSD(v) {
+  const n = Number(v || 0);
+  const sign = n < 0 ? '-' : '';
+  const abs = Math.abs(n);
+  if (abs >= 1000000) return `${sign}$${(abs / 1000000).toFixed(2)}M`;
+  if (abs >= 10000) return `${sign}$${(abs / 1000).toFixed(1)}k`;
+  if (abs >= 1000) return `${sign}$${(abs / 1000).toFixed(2)}k`;
+  return `${sign}$${Math.round(abs).toLocaleString('en-US')}`;
+}
+
+function fmtShortPct(v, showPlus = true) {
+  const n = Number(v || 0);
+  const sign = n > 0 && showPlus ? '+' : '';
+  return `${sign}${n.toFixed(1)}%`;
+}
+
 function fmtShortTime(iso) {
   if (!iso) return '--';
   return String(iso).replace('T', ' ').slice(0, 16);
 }
 
 function escapeHtml(str) {
-  return String(str || '')
+  return String(str ?? '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 function parseNumOrDefault(raw, fallback) {
@@ -80,11 +98,60 @@ function clamp(v, min, max) {
   return Math.min(max, Math.max(min, v));
 }
 
+function extractNumericValue(val) {
+  if (Array.isArray(val)) return Number(val[val.length - 1] || 0);
+  return Number(val || 0);
+}
+
+function barDataWithLabels(values, color) {
+  return values.map((raw) => {
+    const val = Number(raw || 0);
+    return {
+      value: val,
+      itemStyle: {
+        borderRadius: val >= 0 ? [3, 3, 0, 0] : [0, 0, 3, 3],
+      },
+      label: {
+        position: val >= 0 ? 'top' : 'bottom',
+        color,
+      },
+    };
+  });
+}
+
+function paddedBarBounds(allValues, step = 20) {
+  if (!allValues.length) return {};
+  const maxVal = Math.max(0, ...allValues);
+  const minVal = Math.min(0, ...allValues);
+  const span = Math.max(step, maxVal - minVal);
+  const pad = Math.max(step * 0.65, span * 0.24);
+  const maxSnapped = maxVal > 0
+    ? Math.ceil((maxVal + pad) / step) * step
+    : step;
+  const minSnapped = minVal < 0
+    ? Math.floor((minVal - pad) / step) * step
+    : 0;
+  return {
+    min: minSnapped,
+    max: maxSnapped,
+    interval: step,
+  };
+}
+
+function getViewportBucket() {
+  if (window.innerWidth <= 720) return 'mobile';
+  if (window.innerWidth <= 1180) return 'tablet';
+  return 'desktop';
+}
+
 function isNarrowViewport() {
   return window.innerWidth <= 720;
 }
 
-let _lastNarrowState = isNarrowViewport();
+let _lastViewportBucket = getViewportBucket();
+let _analyticsReqSeq = 0;
+let _tradesReqSeq = 0;
+let _tradesDebounceTimer = null;
 
 function showToast(title, body, tone = 'neutral') {
   const stack = document.getElementById('toast-stack');
@@ -137,9 +204,9 @@ window.addEventListener('resize', () => {
   clearTimeout(_resizeTimer);
   _resizeTimer = setTimeout(() => {
     if (window.innerWidth < 120 || window.innerHeight < 120) return;
-    const nowNarrow = isNarrowViewport();
-    if (nowNarrow !== _lastNarrowState) {
-      _lastNarrowState = nowNarrow;
+    const nowBucket = getViewportBucket();
+    if (nowBucket !== _lastViewportBucket) {
+      _lastViewportBucket = nowBucket;
       if (state.analytics) {
         renderChart1Equity(state.analytics);
         renderChart2Pie(buildLivePieRows());
@@ -255,6 +322,7 @@ function buildLivePieRows() {
       asset: pos.asset,
       current_pct: pos.current_weight_pct,
       target_pct: pos.effective_target_pct,
+      value_usd: pos.value_usd,
     }));
   }
   if (state.analytics) {
@@ -273,8 +341,10 @@ async function setOverviewRegime(regime) {
 }
 
 async function loadAnalytics() {
+  const reqId = ++_analyticsReqSeq;
   try {
     const data = await apiFetch(`/api/analytics?regime=${encodeURIComponent(state.overviewRegime)}`);
+    if (reqId !== _analyticsReqSeq) return;
     state.analytics = data;
     renderOverviewKPIs(data);
     renderChart1Equity(data);
@@ -283,6 +353,7 @@ async function loadAnalytics() {
     renderChart4Heatmap(data);
     renderChart5Bar(data);
   } catch (err) {
+    if (reqId !== _analyticsReqSeq) return;
     showToast('โหลดข้อมูลไม่สำเร็จ', err.message, 'neg');
   }
 }
@@ -331,12 +402,17 @@ function renderOverviewKPIs(data) {
   if (feesEl) feesEl.textContent = fmtUSD(p.total_fees_paid, 2);
 }
 
-// CHART 1: Equity Curve + Drawdown Overlay + Buy/Sell Markers
+// CHART 1: Equity Curve + Drawdown Overlay + Buy/Sell Markers + Data Labels
 function renderChart1Equity(data) {
   const chart = getOrInitChart('chart-equity');
   if (!chart) return;
   const ec = data.equity_curve;
   const mob = isNarrowViewport();
+  const initCap = Number(data.initial_capital || 10000);
+  const emaSummary = data.summary?.stupidbot_ema200 || {};
+  const v2Summary = data.summary?.stupidbot_v2 || {};
+  const bhSummary = data.summary?.buy_and_hold || {};
+  const dcaSummary = data.summary?.dca || {};
 
   const buyPoints = (ec.buy_markers || []).map((m) => ({
     value: m.coord,
@@ -348,6 +424,24 @@ function renderChart1Equity(data) {
     name: `SELL ${m.symbol} (${fmtUSD(m.quote_amount, 0)})`,
     reason: m.reason,
   }));
+
+  const makeEndLabel = (color, retPct, bold = false) => ({
+    show: true,
+    distance: 4,
+    fontFamily: FONT_FAMILY,
+    fontSize: mob ? 9 : 10,
+    fontWeight: bold ? 700 : 600,
+    color,
+    backgroundColor: 'rgba(255, 255, 255, 0.90)',
+    borderRadius: 3,
+    padding: [1, 3],
+    formatter: (p) => {
+      const val = extractNumericValue(p.value);
+      return mob
+        ? `${fmtCompactUSD(val)}`
+        : `${fmtCompactUSD(val)} (${fmtShortPct(retPct)})`;
+    },
+  });
 
   chart.setOption({
     animationDuration: 450,
@@ -383,12 +477,12 @@ function renderChart1Equity(data) {
       itemWidth: mob ? 10 : 12,
       itemHeight: mob ? 5 : 6,
       itemGap: mob ? 8 : 14,
-      textStyle: { color: PALETTE.secondary, fontSize: mob ? 10.5 : 11.5, fontFamily: FONT_FAMILY },
+      textStyle: { color: PALETTE.secondary, fontSize: mob ? 10 : 11.5, fontFamily: FONT_FAMILY },
       data: ['V2 + EMA200', 'StupidBot V2', 'Buy & Hold', 'DCA', 'Drawdown %'],
     },
     grid: [
-      { left: mob ? 44 : 58, right: mob ? 10 : 16, top: mob ? 54 : 34, height: mob ? '50%' : '57%' },
-      { left: mob ? 44 : 58, right: mob ? 10 : 16, top: mob ? '73%' : '73%', height: mob ? '18%' : '18%' },
+      { left: mob ? 48 : 66, right: mob ? 60 : 116, top: mob ? 62 : 44, height: mob ? '48%' : '53%' },
+      { left: mob ? 48 : 66, right: mob ? 60 : 116, top: mob ? '73%' : '73%', height: mob ? '18%' : '18%' },
     ],
     xAxis: [
       {
@@ -417,6 +511,10 @@ function renderChart1Equity(data) {
     yAxis: [
       {
         type: 'value',
+        name: 'Equity ($)',
+        nameLocation: 'end',
+        nameGap: 8,
+        nameTextStyle: { color: PALETTE.secondary, fontSize: mob ? 9.5 : 10.5, fontWeight: 600, fontFamily: FONT_FAMILY },
         scale: true,
         gridIndex: 0,
         splitLine: { lineStyle: { color: PALETTE.grid } },
@@ -428,6 +526,10 @@ function renderChart1Equity(data) {
       },
       {
         type: 'value',
+        name: 'DD (%)',
+        nameLocation: 'end',
+        nameGap: 6,
+        nameTextStyle: { color: PALETTE.neg, fontSize: mob ? 9 : 10, fontWeight: 600, fontFamily: FONT_FAMILY },
         gridIndex: 1,
         max: 0,
         splitNumber: 2,
@@ -450,6 +552,47 @@ function renderChart1Equity(data) {
         showSymbol: false,
         lineStyle: { width: 2.3, color: PALETTE.cobalt },
         itemStyle: { color: PALETTE.cobalt },
+        endLabel: makeEndLabel(PALETTE.cobalt, emaSummary.total_return_pct ?? 0, true),
+        labelLayout: { hideOverlap: true, moveOverlap: 'shiftY' },
+        markPoint: {
+          symbol: 'circle',
+          symbolSize: 7,
+          itemStyle: { color: PALETTE.cobalt, borderColor: '#FFFFFF', borderWidth: 1.5 },
+          label: {
+            show: true,
+            position: 'top',
+            distance: 5,
+            fontFamily: FONT_FAMILY,
+            fontSize: mob ? 9 : 10,
+            fontWeight: 600,
+            color: PALETTE.cobalt,
+            backgroundColor: 'rgba(239, 246, 255, 0.94)',
+            borderColor: '#BFDBFE',
+            borderWidth: 1,
+            borderRadius: 4,
+            padding: [2, 5],
+            formatter: (p) => `Peak ${fmtCompactUSD(extractNumericValue(p.value))}`,
+          },
+          data: [{ type: 'max', name: 'Peak' }],
+        },
+        markLine: {
+          silent: true,
+          symbol: 'none',
+          lineStyle: { color: '#94A3B8', type: 'dashed', width: 1 },
+          label: {
+            show: true,
+            position: 'insideStartBottom',
+            distance: 4,
+            fontFamily: FONT_FAMILY,
+            fontSize: mob ? 9 : 10,
+            fontWeight: 500,
+            color: PALETTE.secondary,
+            backgroundColor: 'rgba(255,255,255,0.88)',
+            padding: [1, 4],
+            formatter: `Initial ${fmtCompactUSD(initCap)}`,
+          },
+          data: [{ yAxis: initCap }],
+        },
         areaStyle: {
           color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
             { offset: 0, color: 'rgba(30, 64, 175, 0.10)' },
@@ -468,6 +611,8 @@ function renderChart1Equity(data) {
         showSymbol: false,
         lineStyle: { width: 1.8, color: PALETTE.teal },
         itemStyle: { color: PALETTE.teal },
+        endLabel: makeEndLabel(PALETTE.teal, v2Summary.total_return_pct ?? 0, false),
+        labelLayout: { hideOverlap: true, moveOverlap: 'shiftY' },
         z: 3,
       },
       {
@@ -480,6 +625,8 @@ function renderChart1Equity(data) {
         showSymbol: false,
         lineStyle: { width: 1.5, color: PALETTE.slate, type: 'dashed' },
         itemStyle: { color: PALETTE.slate },
+        endLabel: makeEndLabel('#64748B', bhSummary.total_return_pct ?? 0, false),
+        labelLayout: { hideOverlap: true, moveOverlap: 'shiftY' },
         z: 2,
       },
       {
@@ -492,6 +639,8 @@ function renderChart1Equity(data) {
         showSymbol: false,
         lineStyle: { width: 1.4, color: PALETTE.bronze, type: 'dotted' },
         itemStyle: { color: PALETTE.bronze },
+        endLabel: makeEndLabel(PALETTE.bronze, dcaSummary.total_return_pct ?? 0, false),
+        labelLayout: { hideOverlap: true, moveOverlap: 'shiftY' },
         z: 2,
       },
       {
@@ -525,12 +674,42 @@ function renderChart1Equity(data) {
         lineStyle: { width: 1.3, color: PALETTE.neg },
         itemStyle: { color: PALETTE.neg },
         areaStyle: { color: 'rgba(185, 28, 28, 0.09)' },
+        endLabel: {
+          show: true,
+          distance: 4,
+          fontFamily: FONT_FAMILY,
+          fontSize: mob ? 9 : 10,
+          fontWeight: 600,
+          color: PALETTE.neg,
+          formatter: (p) => `${extractNumericValue(p.value).toFixed(1)}%`,
+        },
+        markPoint: {
+          symbol: 'circle',
+          symbolSize: 6,
+          itemStyle: { color: PALETTE.neg, borderColor: '#FFFFFF', borderWidth: 1.2 },
+          label: {
+            show: true,
+            position: 'top',
+            distance: 4,
+            fontFamily: FONT_FAMILY,
+            fontSize: mob ? 8.5 : 9.5,
+            fontWeight: 600,
+            color: PALETTE.neg,
+            backgroundColor: 'rgba(254, 242, 242, 0.94)',
+            borderColor: '#FECACA',
+            borderWidth: 1,
+            borderRadius: 3,
+            padding: [1, 4],
+            formatter: () => `Max ${Number(data.summary?.primary?.max_drawdown_pct ?? 0).toFixed(1)}%`,
+          },
+          data: [{ type: 'min', name: 'Max DD' }],
+        },
       },
     ],
   }, true);
 }
 
-// CHART 2: Nested Allocation Pie (Outer: Current, Inner: Target)
+// CHART 2: Nested Allocation Pie (Outer: Current + USD, Inner: Target)
 function renderChart2Pie(rows) {
   const chart = getOrInitChart('chart-pie');
   if (!chart || !rows || !rows.length) return;
@@ -539,11 +718,12 @@ function renderChart2Pie(rows) {
   const innerTarget = rows.map((r) => ({
     name: r.asset,
     value: r.target_pct,
-    itemStyle: { color: ASSET_COLORS[r.asset] || PALETTE.cobalt, opacity: 0.48 },
+    itemStyle: { color: ASSET_COLORS[r.asset] || PALETTE.cobalt, opacity: 0.52 },
   }));
   const outerCurrent = rows.map((r) => ({
     name: r.asset,
     value: r.current_pct,
+    value_usd: r.value_usd,
     itemStyle: { color: ASSET_COLORS[r.asset] || PALETTE.cobalt },
   }));
 
@@ -556,7 +736,12 @@ function renderChart2Pie(rows) {
       backgroundColor: '#FFFFFF',
       borderColor: PALETTE.border,
       textStyle: { color: PALETTE.ink, fontFamily: FONT_FAMILY, fontSize: 12 },
-      formatter: (p) => `<strong>${escapeHtml(p.seriesName)}</strong><br/>${escapeHtml(p.name)}: <b>${Number(p.value).toFixed(1)}%</b>`,
+      formatter: (p) => {
+        const usdPart = p.data && Number.isFinite(Number(p.data.value_usd))
+          ? ` (${fmtUSD(p.data.value_usd, 2)})`
+          : '';
+        return `<strong>${escapeHtml(p.seriesName)}</strong><br/>${escapeHtml(p.name)}: <b>${Number(p.value).toFixed(1)}%</b>${usdPart}`;
+      },
     },
     legend: {
       bottom: 2,
@@ -570,46 +755,63 @@ function renderChart2Pie(rows) {
       {
         name: 'เป้าหมาย',
         type: 'pie',
-        radius: mob ? ['0%', '30%'] : ['0%', '36%'],
+        radius: mob ? ['0%', '28%'] : ['0%', '34%'],
         center: ['50%', '44%'],
         label: {
+          show: true,
           position: 'inner',
-          fontSize: mob ? 9 : 10,
+          fontSize: mob ? 8.5 : 9.5,
           fontWeight: 600,
+          fontFamily: FONT_FAMILY,
           color: '#FFFFFF',
-          formatter: (p) => (Number(p.value) >= 10 ? `${p.name}\n${Number(p.value).toFixed(0)}%` : ''),
+          formatter: (p) => (Number(p.value) >= 8 ? `${p.name}\n${Number(p.value).toFixed(0)}%` : ''),
         },
+        labelLayout: { hideOverlap: true },
         itemStyle: { borderColor: '#FFFFFF', borderWidth: 1.5 },
         data: innerTarget,
       },
       {
         name: 'พอร์ตจริง',
         type: 'pie',
-        radius: mob ? ['42%', '60%'] : ['48%', '68%'],
+        radius: mob ? ['38%', '55%'] : ['44%', '64%'],
         center: ['50%', '44%'],
         avoidLabelOverlap: true,
         itemStyle: { borderColor: '#FFFFFF', borderWidth: 2, borderRadius: 4 },
         label: {
+          show: true,
           color: PALETTE.ink,
-          fontSize: mob ? 10.5 : 11.5,
-          fontWeight: 500,
+          fontSize: mob ? 10 : 11,
+          fontWeight: 600,
+          lineHeight: 14,
           fontFamily: FONT_FAMILY,
-          formatter: (p) => (mob ? `${p.name} ${Number(p.value).toFixed(0)}%` : `${p.name} ${Number(p.value).toFixed(1)}%`),
+          formatter: (p) => {
+            const pct = Number(p.value || 0).toFixed(1);
+            const hasUsd = p.data && Number.isFinite(Number(p.data.value_usd));
+            if (mob) return `${p.name} ${pct}%`;
+            return hasUsd ? `${p.name} ${pct}%\n${fmtCompactUSD(p.data.value_usd)}` : `${p.name} ${pct}%`;
+          },
         },
-        labelLine: { length: mob ? 6 : 12, length2: mob ? 5 : 8, lineStyle: { color: '#D1D5DB' } },
+        labelLayout: { hideOverlap: true },
+        labelLine: { length: mob ? 6 : 12, length2: mob ? 6 : 10, smooth: 0.15, lineStyle: { color: '#CBD5E1' } },
         data: outerCurrent,
       },
     ],
   }, true);
 }
 
-// CHART 3: Profit & Cost Attribution Donut
+// CHART 3: Profit & Cost Attribution Donut (Category + Exact USD + % Labels)
 function renderChart3Donut(data) {
   const chart = getOrInitChart('chart-donut');
   if (!chart) return;
   const items = (data.profit_attribution_donut || []).filter((it) => Number(it.value) > 0);
   const netProfit = Number(data.summary.primary.net_profit_usd || 0);
   const mob = isNarrowViewport();
+  const shortNames = {
+    'Market Trend': 'Trend',
+    'Rebalance Alpha': 'Alpha',
+    'EMA200 Shield': 'EMA200',
+    'Fees & Slippage': 'Fees',
+  };
 
   const badge = document.getElementById('donut-net-badge');
   if (badge) {
@@ -638,16 +840,16 @@ function renderChart3Donut(data) {
       itemWidth: 8,
       itemHeight: 8,
       itemGap: mob ? 8 : 12,
-      textStyle: { color: PALETTE.secondary, fontSize: mob ? 10.5 : 11, fontFamily: FONT_FAMILY },
+      textStyle: { color: PALETTE.secondary, fontSize: mob ? 10 : 11, fontFamily: FONT_FAMILY },
     },
     title: {
       text: `${netProfit >= 0 ? '+' : ''}${fmtUSD(netProfit, 0)}`,
       subtext: 'Net Profit',
       left: 'center',
-      top: '36%',
+      top: mob ? '37%' : '36%',
       itemGap: 2,
       textStyle: {
-        fontSize: mob ? 16 : 19,
+        fontSize: mob ? 15 : 18,
         fontWeight: 700,
         color: netProfit >= 0 ? PALETTE.pos : PALETTE.neg,
         fontFamily: FONT_FAMILY,
@@ -662,18 +864,27 @@ function renderChart3Donut(data) {
       {
         name: 'Profit Attribution',
         type: 'pie',
-        radius: mob ? ['46%', '62%'] : ['50%', '68%'],
+        radius: mob ? ['40%', '56%'] : ['45%', '63%'],
         center: ['50%', '43%'],
         avoidLabelOverlap: true,
         itemStyle: { borderRadius: 4, borderColor: '#FFFFFF', borderWidth: 2 },
         label: {
           show: true,
-          fontSize: 11,
-          color: PALETTE.secondary,
+          fontSize: mob ? 9.5 : 10.5,
+          fontWeight: 600,
+          lineHeight: 13.5,
+          color: PALETTE.ink,
           fontFamily: FONT_FAMILY,
-          formatter: '{d}%',
+          formatter: (p) => {
+            const signed = Number(p.data.signed_usd || 0);
+            const signUsd = `${signed >= 0 ? '+' : ''}${fmtCompactUSD(signed)}`;
+            const pct = Number(p.percent || 0).toFixed(0);
+            const lbl = mob ? (shortNames[p.name] || p.name) : p.name;
+            return `${lbl}\n${signUsd} (${pct}%)`;
+          },
         },
-        labelLine: { length: 8, length2: 6, lineStyle: { color: '#D1D5DB' } },
+        labelLayout: { hideOverlap: true },
+        labelLine: { length: mob ? 6 : 10, length2: mob ? 6 : 8, smooth: 0.15, lineStyle: { color: '#CBD5E1' } },
         data: items.map((it) => ({
           name: it.name,
           value: it.value,
@@ -685,18 +896,46 @@ function renderChart3Donut(data) {
   }, true);
 }
 
-// CHART 4: 7x24 Volatility & Activity Heatmap
+// CHART 4: 7x24 Volatility & Activity Heatmap (Direct Numeric Cell Labels + Auto Contrast Ink)
 function renderChart4Heatmap(data) {
   const chart = getOrInitChart('chart-heatmap');
   if (!chart) return;
   const hm = data.heatmap_7x24;
   if (!hm) return;
   const mob = isNarrowViewport();
+  const tablet = getViewportBucket() === 'tablet';
 
   const goldenBadge = document.getElementById('heatmap-golden-badge');
   if (goldenBadge && hm.golden_hour) {
-    goldenBadge.textContent = `สูงสุด: ${hm.golden_hour.day_th} ${hm.golden_hour.hour_th}`;
+    goldenBadge.textContent = `สูงสุด: ${hm.golden_hour.day_th} ${hm.golden_hour.hour_th} (${hm.golden_hour.score})`;
   }
+
+  let peakH = -1;
+  let peakD = -1;
+  let maxScore = -1;
+  (hm.data || []).forEach(([hIdx, dIdx, score]) => {
+    if (score > maxScore) {
+      maxScore = score;
+      peakH = hIdx;
+      peakD = dIdx;
+    }
+  });
+
+  const styledCells = (hm.data || []).map(([hIdx, dIdx, score]) => {
+    const val = Number(score || 0);
+    const isPeak = hIdx === peakH && dIdx === peakD;
+    const isPeakNeighborOnMob = mob && dIdx === peakD && Math.abs(hIdx - peakH) === 1;
+    const isDarkCell = val >= 58;
+    const showText = !mob || isPeak || (!isPeakNeighborOnMob && hIdx % 2 === 0);
+    return {
+      value: [hIdx, dIdx, val],
+      label: {
+        show: showText,
+        color: isDarkCell ? '#FFFFFF' : '#111827',
+        fontWeight: isPeak ? 800 : 600,
+      },
+    };
+  });
 
   chart.setOption({
     animationDuration: 450,
@@ -710,19 +949,27 @@ function renderChart4Heatmap(data) {
       formatter: (p) => {
         const [hIdx, dIdx, score] = p.value;
         const thHour = (hIdx + 7) % 24;
-        return `<strong>${hm.days_th[dIdx]} (${hm.days[dIdx]})</strong><br/>${String(hIdx).padStart(2, '0')}:00 UTC (${String(thHour).padStart(2, '0')}:00 ICT)<br/>คะแนนความผันผวน: <b>${score}/100</b>`;
+        return `<strong>${escapeHtml(hm.days_th[dIdx])} (${escapeHtml(hm.days[dIdx])})</strong><br/>${String(hIdx).padStart(2, '0')}:00 UTC (${String(thHour).padStart(2, '0')}:00 ICT)<br/>คะแนนความผันผวน: <b>${score}/100</b>`;
       },
     },
-    grid: { left: mob ? 34 : 44, right: mob ? 6 : 12, top: 8, bottom: 46 },
+    grid: { left: mob ? 38 : 48, right: mob ? 8 : 12, top: 22, bottom: 58 },
     xAxis: {
       type: 'category',
+      name: 'ชั่วโมง (UTC)',
+      nameLocation: 'middle',
+      nameGap: 20,
+      nameTextStyle: { color: PALETTE.secondary, fontSize: 10, fontWeight: 600, fontFamily: FONT_FAMILY },
       data: hm.hours.map((h) => h.slice(0, 2)),
       axisLine: { lineStyle: { color: PALETTE.border } },
       axisTick: { show: false },
-      axisLabel: { color: PALETTE.secondary, fontSize: mob ? 9 : 10, interval: mob ? 3 : 1 },
+      axisLabel: { color: PALETTE.secondary, fontSize: mob ? 8.5 : 10, interval: mob ? 3 : 1 },
     },
     yAxis: {
       type: 'category',
+      name: 'วัน',
+      nameLocation: 'end',
+      nameGap: 6,
+      nameTextStyle: { color: PALETTE.secondary, fontSize: 10, fontWeight: 600, fontFamily: FONT_FAMILY },
       data: hm.days,
       axisLine: { lineStyle: { color: PALETTE.border } },
       axisTick: { show: false },
@@ -736,9 +983,9 @@ function renderChart4Heatmap(data) {
       left: 'center',
       bottom: 2,
       itemWidth: 10,
-      itemHeight: mob ? 100 : 140,
-      text: ['สูง', 'ต่ำ'],
-      textStyle: { color: PALETTE.secondary, fontSize: 10.5 },
+      itemHeight: mob ? 100 : 150,
+      text: ['สูง (100)', 'ต่ำ (0)'],
+      textStyle: { color: PALETTE.secondary, fontSize: 10, fontFamily: FONT_FAMILY },
       inRange: {
         color: ['#F8FAFC', '#E2E8F0', '#BFDBFE', '#60A5FA', '#1E40AF'],
       },
@@ -747,23 +994,49 @@ function renderChart4Heatmap(data) {
       {
         name: 'Activity Score',
         type: 'heatmap',
-        data: hm.data,
+        data: styledCells,
+        label: {
+          show: true,
+          fontFamily: FONT_FAMILY,
+          fontSize: mob ? 7.5 : (tablet ? 8.5 : 9),
+          formatter: (p) => String(Math.round(Number(p.value[2] || 0))),
+        },
+        labelLayout: { hideOverlap: true },
         itemStyle: { borderColor: '#FFFFFF', borderWidth: mob ? 1 : 1.5, borderRadius: 2 },
         emphasis: {
-          itemStyle: { borderColor: PALETTE.ink, borderWidth: 1 },
+          itemStyle: { borderColor: PALETTE.ink, borderWidth: 1.2 },
         },
       },
     ],
   }, true);
 }
 
-// CHART 5: 3-Regime Strategy Benchmark Bar Chart
+// CHART 5: 3-Regime Strategy Benchmark Bar Chart (Direct % Value Labels)
 function renderChart5Bar(data) {
   const chart = getOrInitChart('chart-bar');
   if (!chart) return;
   const rows = data.regime_benchmarks || [];
   const mob = isNarrowViewport();
   const shortLabels = { bull: 'Bull', sideways: 'Sideways', bear: 'Bear' };
+  const allVals = rows.flatMap((r) => [
+    r.buy_and_hold_pct,
+    r.dca_pct,
+    r.stupidbot_v2_pct,
+    r.stupidbot_ema200_pct,
+  ]);
+  const yBounds = paddedBarBounds(allVals, 30);
+
+  const barLabelStyle = {
+    show: true,
+    distance: 4,
+    fontFamily: FONT_FAMILY,
+    fontSize: mob ? 7.5 : 8.5,
+    fontWeight: 600,
+    backgroundColor: 'rgba(255, 255, 255, 0.90)',
+    borderRadius: 2,
+    padding: [1, 2],
+    formatter: (p) => fmtShortPct(p.value),
+  };
 
   chart.setOption({
     animationDuration: 450,
@@ -785,16 +1058,23 @@ function renderChart5Bar(data) {
       itemGap: mob ? 7 : 10,
       textStyle: { color: PALETTE.secondary, fontSize: mob ? 10 : 11, fontFamily: FONT_FAMILY },
     },
-    grid: { left: mob ? 38 : 44, right: 8, top: mob ? 48 : 36, bottom: 26 },
+    grid: { left: mob ? 42 : 48, right: 12, top: mob ? 56 : 46, bottom: 26 },
     xAxis: {
       type: 'category',
       data: rows.map((r) => shortLabels[r.regime] || r.label),
       axisLine: { lineStyle: { color: PALETTE.border } },
       axisTick: { show: false },
-      axisLabel: { color: PALETTE.ink, fontSize: 11, fontWeight: 500, interval: 0 },
+      axisLabel: { color: PALETTE.ink, fontSize: 11, fontWeight: 600, interval: 0 },
     },
     yAxis: {
       type: 'value',
+      name: 'Return (%)',
+      nameLocation: 'end',
+      nameGap: 8,
+      nameTextStyle: { color: PALETTE.secondary, fontSize: 10, fontWeight: 600, fontFamily: FONT_FAMILY },
+      min: yBounds.min,
+      max: yBounds.max,
+      interval: yBounds.interval,
       splitLine: { lineStyle: { color: PALETTE.grid } },
       axisLabel: {
         color: PALETTE.secondary,
@@ -806,30 +1086,47 @@ function renderChart5Bar(data) {
       {
         name: 'Buy & Hold',
         type: 'bar',
-        barMaxWidth: mob ? 10 : 14,
+        barGap: '34%',
+        barCategoryGap: '28%',
+        barMaxWidth: mob ? 9 : 13,
         itemStyle: { color: '#CBD5E1', borderRadius: [3, 3, 0, 0] },
-        data: rows.map((r) => r.buy_and_hold_pct),
+        label: barLabelStyle,
+        labelLayout: { moveOverlap: 'shiftY' },
+        markLine: {
+          silent: true,
+          symbol: 'none',
+          lineStyle: { color: '#CBD5E1', width: 1 },
+          label: { show: false },
+          data: [{ yAxis: 0 }],
+        },
+        data: barDataWithLabels(rows.map((r) => r.buy_and_hold_pct), '#475569'),
       },
       {
         name: 'DCA',
         type: 'bar',
-        barMaxWidth: mob ? 10 : 14,
+        barMaxWidth: mob ? 9 : 13,
         itemStyle: { color: PALETTE.bronze, borderRadius: [3, 3, 0, 0] },
-        data: rows.map((r) => r.dca_pct),
+        label: barLabelStyle,
+        labelLayout: { moveOverlap: 'shiftY' },
+        data: barDataWithLabels(rows.map((r) => r.dca_pct), PALETTE.bronze),
       },
       {
         name: 'V2',
         type: 'bar',
-        barMaxWidth: mob ? 10 : 14,
+        barMaxWidth: mob ? 9 : 13,
         itemStyle: { color: PALETTE.teal, borderRadius: [3, 3, 0, 0] },
-        data: rows.map((r) => r.stupidbot_v2_pct),
+        label: barLabelStyle,
+        labelLayout: { moveOverlap: 'shiftY' },
+        data: barDataWithLabels(rows.map((r) => r.stupidbot_v2_pct), PALETTE.teal),
       },
       {
         name: 'V2 + EMA200',
         type: 'bar',
-        barMaxWidth: mob ? 10 : 14,
+        barMaxWidth: mob ? 9 : 13,
         itemStyle: { color: PALETTE.cobalt, borderRadius: [3, 3, 0, 0] },
-        data: rows.map((r) => r.stupidbot_ema200_pct),
+        label: barLabelStyle,
+        labelLayout: { moveOverlap: 'shiftY' },
+        data: barDataWithLabels(rows.map((r) => r.stupidbot_ema200_pct), PALETTE.cobalt),
       },
     ],
   }, true);
@@ -987,6 +1284,8 @@ function syncConfigInputs(cfg) {
   if (tpSpan) tpSpan.textContent = `+${Number(cfg.partial_tp_pct ?? 15).toFixed(1)}%`;
 
   // Mirror saved config into Backtest Lab defaults on first load
+  const btCap = document.getElementById('bt-capital');
+  if (btCap && Number.isFinite(Number(cfg.initial_capital))) btCap.value = cfg.initial_capital;
   const btTh = document.getElementById('bt-threshold');
   if (btTh) btTh.value = cfg.rebalance_threshold_pct;
   const btFee = document.getElementById('bt-fee');
@@ -1063,9 +1362,10 @@ function applyPreset(btc, eth, sol, usdt) {
 function renderPositionsTable(positions) {
   const tbody = document.getElementById('positions-tbody');
   if (!tbody) return;
+  const thresholdPct = Number(state.status?.portfolio?.rebalance_threshold_pct ?? 3.0);
   tbody.innerHTML = positions
     .map((p) => {
-      const driftWarn = Math.abs(p.drift_pct) >= 2.5;
+      const driftWarn = Math.abs(p.drift_pct) >= thresholdPct;
       const driftSign = p.drift_pct > 0 ? '+' : '';
       const chgColor = p.asset === 'USDT' ? PALETTE.secondary : (p.change_24h_pct >= 0 ? PALETTE.pos : PALETTE.neg);
       return `
@@ -1115,6 +1415,17 @@ function renderLiveEquityChart(points) {
   const xs = points.map((p) => fmtShortTime(p.timestamp).slice(5, 16));
   const eqs = points.map((p) => p.equity);
   const bhs = points.map((p) => p.bh_equity);
+  const initCap = Number(state.status?.portfolio?.initial_capital_usd || 10000);
+  const lastEq = eqs.length ? Number(eqs[eqs.length - 1]) : initCap;
+  const lastBh = bhs.length ? Number(bhs[bhs.length - 1]) : initCap;
+  const eqRet = initCap > 0 ? ((lastEq / initCap) - 1) * 100 : 0;
+  const bhRet = initCap > 0 ? ((lastBh / initCap) - 1) * 100 : 0;
+  const allLive = [...eqs, ...bhs, initCap].filter((v) => Number.isFinite(v));
+  const liveSpan = Math.max(100, Math.max(...allLive) - Math.min(...allLive));
+  const closeEnds = Math.abs(lastEq - lastBh) < liveSpan * 0.14;
+  const eqHigher = lastEq >= lastBh;
+  const maxIdx = eqs.length ? eqs.indexOf(Math.max(...eqs)) : 0;
+  const maxNearRight = eqs.length > 3 && maxIdx >= eqs.length * 0.72;
 
   chart.setOption({
     animationDuration: 300,
@@ -1132,10 +1443,10 @@ function renderLiveEquityChart(points) {
       left: 0,
       itemWidth: 12,
       itemHeight: 6,
-      textStyle: { color: PALETTE.secondary, fontSize: 11 },
+      textStyle: { color: PALETTE.secondary, fontSize: 11, fontFamily: FONT_FAMILY },
       data: ['Live Paper', 'Buy & Hold'],
     },
-    grid: { left: mob ? 44 : 56, right: 12, top: 30, bottom: 22 },
+    grid: { left: mob ? 48 : 64, right: mob ? 62 : 114, top: 44, bottom: 24 },
     xAxis: {
       type: 'category',
       data: xs,
@@ -1146,7 +1457,13 @@ function renderLiveEquityChart(points) {
     },
     yAxis: {
       type: 'value',
+      name: 'Equity ($)',
+      nameLocation: 'end',
+      nameGap: 8,
+      nameTextStyle: { color: PALETTE.secondary, fontSize: 10, fontWeight: 600, fontFamily: FONT_FAMILY },
       scale: true,
+      max: (v) => Math.ceil(v.max + Math.max(50, (v.max - v.min) * 0.14)),
+      min: (v) => Math.floor(v.min - Math.max(50, (v.max - v.min) * 0.12)),
       splitLine: { lineStyle: { color: PALETTE.grid } },
       axisLabel: {
         color: PALETTE.secondary,
@@ -1163,6 +1480,65 @@ function renderLiveEquityChart(points) {
         showSymbol: false,
         lineStyle: { width: 2.2, color: PALETTE.cobalt },
         itemStyle: { color: PALETTE.cobalt },
+        endLabel: {
+          show: true,
+          distance: 5,
+          offset: closeEnds ? [0, eqHigher ? -8 : 8] : [0, 0],
+          fontFamily: FONT_FAMILY,
+          fontSize: mob ? 9 : 10,
+          fontWeight: 700,
+          color: PALETTE.cobalt,
+          backgroundColor: 'rgba(255,255,255,0.94)',
+          padding: [1, 3],
+          formatter: () => (mob ? fmtCompactUSD(lastEq) : `${fmtCompactUSD(lastEq)} (${fmtShortPct(eqRet)})`),
+        },
+        labelLayout: { hideOverlap: true, moveOverlap: 'shiftY' },
+        markPoint: eqs.length > 2 ? {
+          symbol: 'circle',
+          symbolSize: 6.5,
+          itemStyle: { color: PALETTE.cobalt, borderColor: '#FFFFFF', borderWidth: 1.4 },
+          label: {
+            show: true,
+            position: maxNearRight ? 'left' : 'top',
+            distance: maxNearRight ? 8 : 5,
+            fontFamily: FONT_FAMILY,
+            fontSize: 9,
+            fontWeight: 600,
+            color: PALETTE.cobalt,
+            backgroundColor: 'rgba(239, 246, 255, 0.96)',
+            borderColor: '#BFDBFE',
+            borderWidth: 1,
+            borderRadius: 3,
+            padding: [1, 4],
+            formatter: (p) => `${p.name} ${fmtCompactUSD(extractNumericValue(p.value))}`,
+          },
+          data: [
+            { type: 'max', name: 'High' },
+            { type: 'min', name: 'Low', label: { position: 'bottom', distance: 5, color: PALETTE.secondary, backgroundColor: 'rgba(249,250,251,0.96)', borderColor: PALETTE.border } },
+          ],
+        } : undefined,
+        markLine: {
+          silent: true,
+          symbol: 'none',
+          z: 10,
+          lineStyle: { color: '#94A3B8', type: 'dashed', width: 1 },
+          label: {
+            show: true,
+            position: 'insideStartTop',
+            distance: 5,
+            fontFamily: FONT_FAMILY,
+            fontSize: 9.5,
+            fontWeight: 500,
+            color: PALETTE.ink,
+            backgroundColor: 'rgba(255, 255, 255, 0.94)',
+            borderColor: '#E5E7EB',
+            borderWidth: 1,
+            borderRadius: 3,
+            padding: [1, 4],
+            formatter: `Init ${fmtCompactUSD(initCap)}`,
+          },
+          data: [{ yAxis: initCap }],
+        },
         areaStyle: {
           color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
             { offset: 0, color: 'rgba(30, 64, 175, 0.10)' },
@@ -1178,6 +1554,19 @@ function renderLiveEquityChart(points) {
         showSymbol: false,
         lineStyle: { width: 1.5, color: PALETTE.slate, type: 'dashed' },
         itemStyle: { color: PALETTE.slate },
+        endLabel: {
+          show: true,
+          distance: 5,
+          offset: closeEnds ? [0, eqHigher ? 8 : -8] : [0, 0],
+          fontFamily: FONT_FAMILY,
+          fontSize: mob ? 9 : 10,
+          fontWeight: 600,
+          color: '#64748B',
+          backgroundColor: 'rgba(255,255,255,0.94)',
+          padding: [1, 3],
+          formatter: () => (mob ? fmtCompactUSD(lastBh) : `${fmtCompactUSD(lastBh)} (${fmtShortPct(bhRet)})`),
+        },
+        labelLayout: { hideOverlap: true, moveOverlap: 'shiftY' },
       },
     ],
   }, true);
@@ -1379,8 +1768,8 @@ function renderBacktestCompareCards(data) {
       return `
         <div class="compare-card ${isWinner ? 'winner' : ''}">
           <h3>
-            <span>${it.title}</span>
-            <span class="tag ${isWinner ? 'tag-accent' : ''}">${isWinner ? 'Best Sharpe' : it.tag}</span>
+            <span>${escapeHtml(it.title)}</span>
+            <span class="tag ${isWinner ? 'tag-accent' : ''}">${isWinner ? 'Best Sharpe' : escapeHtml(it.tag)}</span>
           </h3>
           <div class="compare-stat-row"><span>มูลค่าสุดท้าย</span><strong class="num">${fmtUSD(it.m.final_equity)}</strong></div>
           <div class="compare-stat-row"><span>ผลตอบแทนรวม</span><strong class="num" style="color:${retColor};">${fmtPct(it.m.total_return_pct)}</strong></div>
@@ -1397,6 +1786,21 @@ function renderBacktestCharts(data) {
   const eqChart = getOrInitChart('chart-bt-equity');
   if (eqChart) {
     const ec = data.equity_curve;
+    const initCap = Number(data.initial_capital || 10000);
+    const s = data.summary || {};
+
+    const mkEnd = (color, retPct, bold = false) => ({
+      show: true,
+      distance: 4,
+      fontFamily: FONT_FAMILY,
+      fontSize: mob ? 9 : 10,
+      fontWeight: bold ? 700 : 600,
+      color,
+      backgroundColor: 'rgba(255,255,255,0.92)',
+      padding: [1, 3],
+      formatter: (p) => (mob ? fmtCompactUSD(extractNumericValue(p.value)) : `${fmtCompactUSD(extractNumericValue(p.value))} (${fmtShortPct(retPct)})`),
+    });
+
     eqChart.setOption({
       animationDuration: 450,
       textStyle: { fontFamily: FONT_FAMILY },
@@ -1416,7 +1820,7 @@ function renderBacktestCharts(data) {
         itemGap: mob ? 8 : 12,
         textStyle: { color: PALETTE.secondary, fontSize: 11, fontFamily: FONT_FAMILY },
       },
-      grid: { left: mob ? 44 : 58, right: 14, top: mob ? 48 : 34, bottom: 26 },
+      grid: { left: mob ? 48 : 66, right: mob ? 62 : 118, top: mob ? 56 : 44, bottom: 26 },
       xAxis: {
         type: 'category',
         data: ec.timestamps.map((t) => t.slice(5, 10)),
@@ -1427,6 +1831,10 @@ function renderBacktestCharts(data) {
       },
       yAxis: {
         type: 'value',
+        name: 'Equity ($)',
+        nameLocation: 'end',
+        nameGap: 8,
+        nameTextStyle: { color: PALETTE.secondary, fontSize: 10, fontWeight: 600, fontFamily: FONT_FAMILY },
         scale: true,
         splitLine: { lineStyle: { color: PALETTE.grid } },
         axisLabel: {
@@ -1436,10 +1844,88 @@ function renderBacktestCharts(data) {
         },
       },
       series: [
-        { name: 'V2 + EMA200', type: 'line', data: ec.stupidbot_ema200, showSymbol: false, smooth: 0.2, lineStyle: { width: 2.3, color: PALETTE.cobalt }, itemStyle: { color: PALETTE.cobalt } },
-        { name: 'StupidBot V2', type: 'line', data: ec.stupidbot_v2, showSymbol: false, smooth: 0.2, lineStyle: { width: 1.8, color: PALETTE.teal }, itemStyle: { color: PALETTE.teal } },
-        { name: 'Buy & Hold', type: 'line', data: ec.buy_and_hold, showSymbol: false, smooth: 0.2, lineStyle: { width: 1.5, color: PALETTE.slate, type: 'dashed' }, itemStyle: { color: PALETTE.slate } },
-        { name: 'DCA', type: 'line', data: ec.dca, showSymbol: false, smooth: 0.2, lineStyle: { width: 1.4, color: PALETTE.bronze, type: 'dotted' }, itemStyle: { color: PALETTE.bronze } },
+        {
+          name: 'V2 + EMA200',
+          type: 'line',
+          data: ec.stupidbot_ema200,
+          showSymbol: false,
+          smooth: 0.2,
+          lineStyle: { width: 2.3, color: PALETTE.cobalt },
+          itemStyle: { color: PALETTE.cobalt },
+          endLabel: mkEnd(PALETTE.cobalt, s.stupidbot_ema200?.total_return_pct ?? 0, true),
+          labelLayout: { hideOverlap: true, moveOverlap: 'shiftY' },
+          markPoint: {
+            symbol: 'circle',
+            symbolSize: 6.5,
+            itemStyle: { color: PALETTE.cobalt, borderColor: '#FFFFFF', borderWidth: 1.4 },
+            label: {
+              show: true,
+              position: 'top',
+              distance: 4,
+              fontFamily: FONT_FAMILY,
+              fontSize: 9.5,
+              fontWeight: 600,
+              color: PALETTE.cobalt,
+              backgroundColor: 'rgba(239, 246, 255, 0.94)',
+              borderColor: '#BFDBFE',
+              borderWidth: 1,
+              borderRadius: 3,
+              padding: [1, 4],
+              formatter: (p) => `Peak ${fmtCompactUSD(extractNumericValue(p.value))}`,
+            },
+            data: [{ type: 'max', name: 'Peak' }],
+          },
+          markLine: {
+            silent: true,
+            symbol: 'none',
+            lineStyle: { color: '#94A3B8', type: 'dashed', width: 1 },
+            label: {
+              show: true,
+              position: 'insideStartBottom',
+              distance: 4,
+              fontFamily: FONT_FAMILY,
+              fontSize: 9.5,
+              color: PALETTE.secondary,
+              backgroundColor: 'rgba(255,255,255,0.88)',
+              padding: [1, 4],
+              formatter: `Init ${fmtCompactUSD(initCap)}`,
+            },
+            data: [{ yAxis: initCap }],
+          },
+        },
+        {
+          name: 'StupidBot V2',
+          type: 'line',
+          data: ec.stupidbot_v2,
+          showSymbol: false,
+          smooth: 0.2,
+          lineStyle: { width: 1.8, color: PALETTE.teal },
+          itemStyle: { color: PALETTE.teal },
+          endLabel: mkEnd(PALETTE.teal, s.stupidbot_v2?.total_return_pct ?? 0, false),
+          labelLayout: { hideOverlap: true, moveOverlap: 'shiftY' },
+        },
+        {
+          name: 'Buy & Hold',
+          type: 'line',
+          data: ec.buy_and_hold,
+          showSymbol: false,
+          smooth: 0.2,
+          lineStyle: { width: 1.5, color: PALETTE.slate, type: 'dashed' },
+          itemStyle: { color: PALETTE.slate },
+          endLabel: mkEnd('#64748B', s.buy_and_hold?.total_return_pct ?? 0, false),
+          labelLayout: { hideOverlap: true, moveOverlap: 'shiftY' },
+        },
+        {
+          name: 'DCA',
+          type: 'line',
+          data: ec.dca,
+          showSymbol: false,
+          smooth: 0.2,
+          lineStyle: { width: 1.4, color: PALETTE.bronze, type: 'dotted' },
+          itemStyle: { color: PALETTE.bronze },
+          endLabel: mkEnd(PALETTE.bronze, s.dca?.total_return_pct ?? 0, false),
+          labelLayout: { hideOverlap: true, moveOverlap: 'shiftY' },
+        },
       ],
     }, true);
   }
@@ -1451,6 +1937,52 @@ function renderBacktestCharts(data) {
   const mChart = getOrInitChart('chart-bt-monthly');
   if (mChart) {
     const rows = data.monthly_returns || [];
+    const mVals = rows.flatMap((r) => [r.bot_return_pct, r.buy_and_hold_pct]);
+    const mBounds = paddedBarBounds(mVals, 20);
+    const makeMonthlyLabel = (offsetX) => ({
+      show: true,
+      distance: 4,
+      offset: [offsetX, 0],
+      fontFamily: FONT_FAMILY,
+      fontSize: mob ? 8 : 9,
+      fontWeight: 600,
+      backgroundColor: 'rgba(255, 255, 255, 0.92)',
+      borderRadius: 2,
+      padding: [1, 2],
+      formatter: (p) => fmtShortPct(p.value),
+    });
+
+    const botData = rows.map((r) => {
+      const val = Number(r.bot_return_pct || 0);
+      const bhVal = Number(r.buy_and_hold_pct || 0);
+      const closeSameSign = val * bhVal > 0 && Math.abs(val - bhVal) < 10;
+      const liftBot = closeSameSign && Math.abs(val) >= Math.abs(bhVal);
+      return {
+        value: val,
+        itemStyle: { borderRadius: val >= 0 ? [3, 3, 0, 0] : [0, 0, 3, 3] },
+        label: {
+          position: val >= 0 ? 'top' : 'bottom',
+          distance: liftBot ? 15 : 4,
+          color: PALETTE.cobalt,
+        },
+      };
+    });
+    const bhData = rows.map((r) => {
+      const botVal = Number(r.bot_return_pct || 0);
+      const val = Number(r.buy_and_hold_pct || 0);
+      const closeSameSign = botVal * val > 0 && Math.abs(botVal - val) < 10;
+      const liftBh = closeSameSign && Math.abs(val) > Math.abs(botVal);
+      return {
+        value: val,
+        itemStyle: { borderRadius: val >= 0 ? [3, 3, 0, 0] : [0, 0, 3, 3] },
+        label: {
+          position: val >= 0 ? 'top' : 'bottom',
+          distance: liftBh ? 15 : 4,
+          color: '#475569',
+        },
+      };
+    });
+
     mChart.setOption({
       animationDuration: 450,
       textStyle: { fontFamily: FONT_FAMILY },
@@ -1464,7 +1996,7 @@ function renderBacktestCharts(data) {
         valueFormatter: (v) => fmtPct(v),
       },
       legend: { top: 0, itemWidth: 9, itemHeight: 9, textStyle: { color: PALETTE.secondary, fontSize: 11, fontFamily: FONT_FAMILY } },
-      grid: { left: 40, right: 10, top: 34, bottom: 26 },
+      grid: { left: 46, right: 16, top: 46, bottom: 26 },
       xAxis: {
         type: 'category',
         data: rows.map((r) => r.month.slice(2)),
@@ -1474,19 +2006,57 @@ function renderBacktestCharts(data) {
       },
       yAxis: {
         type: 'value',
+        name: 'Return (%)',
+        nameLocation: 'end',
+        nameGap: 8,
+        nameTextStyle: { color: PALETTE.secondary, fontSize: 10, fontWeight: 600, fontFamily: FONT_FAMILY },
+        min: mBounds.min,
+        max: mBounds.max,
+        interval: mBounds.interval,
         splitLine: { lineStyle: { color: PALETTE.grid } },
         axisLabel: { color: PALETTE.secondary, fontSize: 10, formatter: (v) => `${v}%` },
       },
       series: [
-        { name: primaryLabel, type: 'bar', barMaxWidth: 14, itemStyle: { color: PALETTE.cobalt, borderRadius: [3, 3, 0, 0] }, data: rows.map((r) => r.bot_return_pct) },
-        { name: 'Buy & Hold', type: 'bar', barMaxWidth: 14, itemStyle: { color: '#CBD5E1', borderRadius: [3, 3, 0, 0] }, data: rows.map((r) => r.buy_and_hold_pct) },
+        {
+          name: primaryLabel,
+          type: 'bar',
+          barGap: '36%',
+          barCategoryGap: '26%',
+          barMaxWidth: mob ? 11 : 13,
+          itemStyle: { color: PALETTE.cobalt, borderRadius: [3, 3, 0, 0] },
+          label: makeMonthlyLabel(-3),
+          labelLayout: { moveOverlap: 'shiftY' },
+          markLine: {
+            silent: true,
+            symbol: 'none',
+            lineStyle: { color: '#CBD5E1', width: 1 },
+            label: { show: false },
+            data: [{ yAxis: 0 }],
+          },
+          data: botData,
+        },
+        {
+          name: 'Buy & Hold',
+          type: 'bar',
+          barMaxWidth: mob ? 11 : 13,
+          itemStyle: { color: '#CBD5E1', borderRadius: [3, 3, 0, 0] },
+          label: makeMonthlyLabel(4),
+          labelLayout: { moveOverlap: 'shiftY' },
+          data: bhData,
+        },
       ],
     }, true);
   }
 }
 
 // --- Tab 4: Trade Audit & CSV Export ---
+function debouncedLoadTrades() {
+  clearTimeout(_tradesDebounceTimer);
+  _tradesDebounceTimer = setTimeout(loadTrades, 180);
+}
+
 async function loadTrades() {
+  const reqId = ++_tradesReqSeq;
   const search = document.getElementById('filter-search')?.value || '';
   const symbol = document.getElementById('filter-symbol')?.value || 'ALL';
   const side = document.getElementById('filter-side')?.value || 'ALL';
@@ -1495,12 +2065,14 @@ async function loadTrades() {
   if (search) qs.set('search', search);
   if (symbol !== 'ALL') qs.set('symbol', symbol);
   if (side !== 'ALL') qs.set('side', side);
+  const qsStr = qs.toString();
 
   const exportBtn = document.getElementById('btn-export-csv');
-  if (exportBtn) exportBtn.href = `/api/trades/export.csv?${qs.toString()}`;
+  if (exportBtn) exportBtn.href = qsStr ? `/api/trades/export.csv?${qsStr}` : '/api/trades/export.csv';
 
   try {
-    const data = await apiFetch(`/api/trades?${qs.toString()}`);
+    const data = await apiFetch(qsStr ? `/api/trades?${qsStr}` : '/api/trades');
+    if (reqId !== _tradesReqSeq) return;
     document.getElementById('audit-count-pill').textContent = `${data.count} รายการ`;
     document.getElementById('audit-vol-pill').textContent = `Volume ${fmtUSD(data.summary.total_volume_usd, 0)}`;
     document.getElementById('audit-fee-pill').textContent = `Fee ${fmtUSD(data.summary.total_fees_usd, 2)}`;
@@ -1529,6 +2101,7 @@ async function loadTrades() {
       )
       .join('');
   } catch (err) {
+    if (reqId !== _tradesReqSeq) return;
     showToast('โหลดประวัติเทรดไม่สำเร็จ', err.message, 'neg');
   }
 }
@@ -1619,6 +2192,14 @@ async function testNotify(dryRun) {
     if (box) {
       box.style.display = 'block';
       box.textContent = JSON.stringify(res, null, 2);
+    }
+    if (!dryRun && (!res.results || res.results.length === 0)) {
+      showToast(
+        'ยังไม่ได้เปิดช่องทางแจ้งเตือน',
+        'กรุณาเปิดสวิตช์อย่างน้อย 1 ช่องทางและกด "บันทึกการตั้งค่า" ก่อนทดสอบส่งจริง',
+        'warn'
+      );
+      return;
     }
     showToast(
       dryRun ? 'พรีวิวแจ้งเตือน (Dry-Run)' : 'ส่งแจ้งเตือนทดสอบแล้ว',

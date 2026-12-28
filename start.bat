@@ -1,7 +1,7 @@
 @echo off
-title StupidBot Studio — Smart Rebalancing Bot V2
+title StupidBot Studio v2.1.0 — Smart Rebalancing Bot
 echo =====================================================================
-echo   StupidBot Studio — Smart Rebalancing Bot V2 (Open-Source)
+echo   StupidBot Studio v2.1.0 — Smart Rebalancing Bot (Open-Source MIT)
 echo   Powered by Stupid Bot Channel (@nutthawut10)
 echo =====================================================================
 echo.
@@ -24,9 +24,9 @@ echo [2/3] Installing/verifying required packages...
 python -m pip install --quiet --upgrade pip
 python -m pip install --quiet -r requirements.txt
 
-echo [3/3] Launching StupidBot Studio V2 at http://127.0.0.1:8000 ...
+echo [3/3] Launching StupidBot Studio v2.1.0 on http://127.0.0.1:8000 ...
+echo       Browser will open automatically once /api/health is ready.
 echo       Press CTRL+C in this window to stop the server safely.
 echo.
-start "" "http://127.0.0.1:8000"
-python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+python launcher.py
 pause

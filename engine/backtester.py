@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import copy
 import math
+import threading
 from collections import OrderedDict
 from dataclasses import asdict
 from typing import Any, Dict, List, Optional, Tuple
@@ -383,6 +384,7 @@ def _build_monthly_returns(df: pd.DataFrame, equity: np.ndarray, bh_equity: np.n
 
 
 _BACKTEST_CACHE: "OrderedDict[Tuple[Any, ...], Dict[str, Any]]" = OrderedDict()
+_BACKTEST_CACHE_LOCK = threading.Lock()
 _BACKTEST_CACHE_MAX = 32
 
 
@@ -424,10 +426,11 @@ def run_backtest(
     cache_key: Optional[Tuple[Any, ...]] = None
     if custom_df is None:
         cache_key = _config_cache_key(config, regime)
-        cached = _BACKTEST_CACHE.get(cache_key)
-        if cached is not None:
-            _BACKTEST_CACHE.move_to_end(cache_key)
-            return copy.deepcopy(cached)
+        with _BACKTEST_CACHE_LOCK:
+            cached = _BACKTEST_CACHE.get(cache_key)
+            if cached is not None:
+                _BACKTEST_CACHE.move_to_end(cache_key)
+                return copy.deepcopy(cached)
 
     df = custom_df.reset_index(drop=True) if custom_df is not None else get_regime_slice(regime)
     if df.empty:
@@ -608,7 +611,8 @@ def run_backtest(
         "recent_trades": [asdict(o) for o in primary_orders[-120:][::-1]],
     }
     if cache_key is not None:
-        _BACKTEST_CACHE[cache_key] = copy.deepcopy(result)
-        while len(_BACKTEST_CACHE) > _BACKTEST_CACHE_MAX:
-            _BACKTEST_CACHE.popitem(last=False)
+        with _BACKTEST_CACHE_LOCK:
+            _BACKTEST_CACHE[cache_key] = copy.deepcopy(result)
+            while len(_BACKTEST_CACHE) > _BACKTEST_CACHE_MAX:
+                _BACKTEST_CACHE.popitem(last=False)
     return result

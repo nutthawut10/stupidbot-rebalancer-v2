@@ -92,12 +92,12 @@ def update_local_env(updates: Dict[str, str], env_path: Path = ENV_FILE_PATH) ->
         else:
             existing[k] = v
     lines = [
-        "# StupidBot Studio V2 — Local Environment Secrets (Auto-managed by Web Settings UI)",
+        "# StupidBot Studio v2.1.0 — Local Environment Secrets (Auto-managed by Web Settings UI)",
         "# NEVER commit this file to GitHub! (.env is listed in .gitignore)",
         "",
     ]
     for k, v in existing.items():
-        safe_val = str(v).replace("\n", "").replace("\r", "")
+        safe_val = str(v).replace("\n", "").replace("\r", "").replace("\x00", "").replace('"', "")
         lines.append(f'{k}="{safe_val}"')
     env_path.parent.mkdir(parents=True, exist_ok=True)
     env_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -117,6 +117,7 @@ class Database:
         conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA busy_timeout=5000;")
         return conn
 
     @contextmanager
@@ -376,8 +377,12 @@ class Database:
             query += " AND UPPER(side) = ?"
             params.append(side.upper())
         if search:
-            like = f"%{search.strip()}%"
-            query += " AND (symbol LIKE ? OR reason LIKE ? OR side LIKE ? OR timestamp LIKE ?)"
+            escaped = search.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            like = f"%{escaped}%"
+            query += (
+                " AND (symbol LIKE ? ESCAPE '\\' OR reason LIKE ? ESCAPE '\\'"
+                " OR side LIKE ? ESCAPE '\\' OR timestamp LIKE ? ESCAPE '\\')"
+            )
             params.extend([like, like, like, like])
         query += " ORDER BY id DESC LIMIT ?"
         params.append(max(1, min(limit, 5000)))
@@ -409,8 +414,12 @@ class Database:
             query += " AND UPPER(side) = ?"
             params.append(side.upper())
         if search:
-            like = f"%{search.strip()}%"
-            query += " AND (symbol LIKE ? OR reason LIKE ? OR side LIKE ? OR timestamp LIKE ?)"
+            escaped = search.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            like = f"%{escaped}%"
+            query += (
+                " AND (symbol LIKE ? ESCAPE '\\' OR reason LIKE ? ESCAPE '\\'"
+                " OR side LIKE ? ESCAPE '\\' OR timestamp LIKE ? ESCAPE '\\')"
+            )
             params.extend([like, like, like, like])
 
         with self._session() as conn:

@@ -35,13 +35,18 @@ class AsyncNotifier:
         self.timeout_sec = timeout_sec
 
     @staticmethod
-    def _sanitize_error(exc: Exception, secrets: List[str]) -> str:
-        """Scrub secret tokens/webhook URLs before returning error text."""
-        msg = str(exc)
+    def _sanitize_text(text: str, secrets: List[str]) -> str:
+        """Scrub secret tokens/webhook URLs before returning response or error text."""
+        msg = str(text)
         for secret in secrets:
             if secret and len(secret) >= 4:
                 msg = msg.replace(secret, "[REDACTED]")
         return msg[:220]
+
+    @classmethod
+    def _sanitize_error(cls, exc: Exception, secrets: List[str]) -> str:
+        """Scrub secret tokens/webhook URLs before returning error text."""
+        return cls._sanitize_text(str(exc), secrets)
 
     @staticmethod
     def build_trade_message(
@@ -56,7 +61,7 @@ class AsyncNotifier:
     ) -> str:
         ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
         return (
-            f"StupidBot Studio V2 [{mode}]\n"
+            f"StupidBot Studio v2.1.0 [{mode}]\n"
             f"{side.upper()} {symbol} | ${quote_amount:,.2f} @ ${price:,.2f}\n"
             f"Reason: {reason}\n"
             f"Fee: ${fee:,.4f} | Portfolio: ${portfolio_value:,.2f}\n"
@@ -105,7 +110,7 @@ class AsyncNotifier:
                                 "channel": "telegram",
                                 "status": "sent" if resp.is_success else "error",
                                 "http_status": resp.status_code,
-                                "detail": resp.text[:200],
+                                "detail": self._sanitize_text(resp.text, secrets_to_scrub),
                             }
                         )
                     except Exception as exc:
@@ -126,7 +131,7 @@ class AsyncNotifier:
                             "title": title,
                             "description": message,
                             "color": 0x1E40AF,  # Deep Cobalt
-                            "footer": {"text": "Stupid Bot (@nutthawut10) · Smart Rebalancing V2"},
+                            "footer": {"text": "Stupid Bot (@nutthawut10) · Smart Rebalancing v2.1.0"},
                             "timestamp": datetime.now(timezone.utc).isoformat(),
                         }
                     ],
@@ -147,7 +152,7 @@ class AsyncNotifier:
                                 "channel": "discord",
                                 "status": "sent" if resp.is_success else "error",
                                 "http_status": resp.status_code,
-                                "detail": resp.text[:200] or "OK",
+                                "detail": self._sanitize_text(resp.text, secrets_to_scrub) or "OK",
                             }
                         )
                     except Exception as exc:
@@ -183,7 +188,7 @@ class AsyncNotifier:
                                 "channel": "webhook",
                                 "status": "sent" if resp.is_success else "error",
                                 "http_status": resp.status_code,
-                                "detail": resp.text[:200] or "OK",
+                                "detail": self._sanitize_text(resp.text, secrets_to_scrub) or "OK",
                             }
                         )
                     except Exception as exc:

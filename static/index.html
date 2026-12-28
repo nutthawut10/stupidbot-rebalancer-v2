@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>StupidBot Studio V2 — Smart Rebalancing Bot</title>
+  <title>StupidBot Studio v2.1.0 — Smart Rebalancing Bot</title>
   <link rel="icon" type="image/svg+xml" href="/brand/favicon.svg" />
-  <link rel="stylesheet" href="/static/styles.css?v=2.1.2" />
+  <link rel="stylesheet" href="/static/styles.css?v=2.1.0" />
   <script src="/static/vendor/echarts.min.js?v=5.5.1"></script>
 </head>
 <body>
@@ -15,7 +15,7 @@
       <a class="brand-wrap" href="#" onclick="switchTab('overview'); return false;">
         <img class="brand-logo" src="/brand/stupidbot-logo.svg" alt="StupidBot" />
         <span class="brand-name">StupidBot</span>
-        <span class="brand-ver">V2</span>
+        <span class="brand-ver num">v2.1.0</span>
       </a>
 
       <nav class="nav-tabs" role="tablist" aria-label="Main Navigation">
@@ -163,7 +163,7 @@
             </div>
             <span class="tag" id="heatmap-golden-badge">สูงสุด: --</span>
           </div>
-          <div id="chart-heatmap" class="chart-box"></div>
+          <div id="chart-heatmap" class="chart-box chart-heatmap"></div>
         </div>
 
         <div class="card col-5">
@@ -447,7 +447,7 @@
           <div class="filter-left">
             <div class="search-wrap">
               <svg class="ico search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-              <input class="input-field search-input" type="text" id="filter-search" placeholder="ค้นหาเหตุผล, เหรียญ, เวลา..." oninput="loadTrades()" />
+              <input class="input-field search-input" type="text" id="filter-search" placeholder="ค้นหาเหตุผล, เหรียญ, เวลา..." oninput="debouncedLoadTrades()" />
             </div>
             <select class="select-field filter-select" id="filter-symbol" onchange="loadTrades()">
               <option value="ALL">ทุกเหรียญ</option>
@@ -652,6 +652,7 @@
       <div class="footer-brand">
         <img class="footer-logo" src="/brand/stupidbot-logo.svg" alt="StupidBot" />
         <span class="footer-credit"><strong>Stupid Bot</strong> · @nutthawut10</span>
+        <span class="brand-ver num">v2.1.0</span>
         <span class="footer-sep" aria-hidden="true">·</span>
         <span class="footer-note">เพื่อการศึกษาและทดสอบกลยุทธ์ · ไม่ใช่คำแนะนำการลงทุน</span>
       </div>
@@ -673,8 +674,8 @@
         <div class="modal-brand">
           <img src="/brand/stupidbot-logo.svg" alt="StupidBot" class="modal-logo" />
           <div>
-            <h3 id="about-title">StupidBot Studio V2</h3>
-            <span class="muted small">Stupid Bot · @nutthawut10</span>
+            <h3 id="about-title" style="display:flex;align-items:center;gap:8px;">StupidBot Studio <span class="brand-ver num">v2.1.0</span></h3>
+            <span class="muted small">Stupid Bot · @nutthawut10 · MIT Open-Source</span>
           </div>
         </div>
         <button class="icon-btn" type="button" onclick="closeAboutModal()" aria-label="ปิด">
@@ -683,14 +684,14 @@
       </div>
 
       <p class="modal-copy">
-        บอท Smart Rebalancing แบบ Open-Source 100% (MIT) จากช่อง <strong>Stupid Bot (@nutthawut10)</strong> รองรับทั้งรันจาก Source Code และไฟล์ <code>.exe</code> พร้อมโหมด Paper Trading เป็นค่าเริ่มต้น
+        บอท Smart Rebalancing แบบ Open-Source 100% (MIT) จากช่อง <strong>Stupid Bot (@nutthawut10)</strong> รองรับทั้งรันจาก Source Code, ไฟล์เดี่ยว <code>.exe</code> และแพ็กเกจ Portable <code>.zip</code> พร้อมโหมด Paper Trading เป็นค่าเริ่มต้น (ผูกพอร์ตเฉพาะ <code>127.0.0.1</code>)
       </p>
 
       <ul class="modal-list">
-        <li>Threshold Rebalancing + เกราะ EMA 200 Defensive Shield</li>
+        <li>Threshold Rebalancing + เกราะ EMA 200 Defensive Shield (พร้อม Hysteresis Band)</li>
         <li>Trailing Stop &amp; Partial Take-Profit พร้อม Cooldown กันเทรดซ้ำ</li>
-        <li>Backtest Lab 180 วัน + ข้อมูลจริงจาก Binance 500 ชม.</li>
-        <li>บันทึกสถานะลง SQLite และคีย์ลับเฉพาะใน .env เครื่องผู้ใช้</li>
+        <li>Backtest Lab 180 วัน + ข้อมูลจริง Binance 500 ชม. และกราฟพร้อม Data Labels ครบทุกตัว</li>
+        <li>บันทึกสถานะลง SQLite, ส่งออก CSV ปลอดภัย และเก็บคีย์ลับเฉพาะใน .env เครื่องผู้ใช้</li>
       </ul>
 
       <p class="modal-note">
@@ -704,6 +705,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=2.1.2"></script>
+  <script src="/static/app.js?v=2.1.0"></script>
 </body>
 </html>

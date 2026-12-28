@@ -21,6 +21,19 @@ from urllib.parse import urlencode
 
 import httpx
 
+ALLOWED_ORDER_SYMBOLS = frozenset({"BTC", "ETH", "SOL"})
+ALLOWED_ORDER_SIDES = frozenset({"BUY", "SELL"})
+
+
+def _validate_order_params(symbol: str, side: str) -> tuple[str, str]:
+    sym_up = str(symbol or "").strip().upper()
+    side_up = str(side or "").strip().upper()
+    if sym_up not in ALLOWED_ORDER_SYMBOLS:
+        raise ValueError(f"Unsupported symbol '{symbol}'. Allowed: {sorted(ALLOWED_ORDER_SYMBOLS)}")
+    if side_up not in ALLOWED_ORDER_SIDES:
+        raise ValueError(f"Unsupported side '{side}'. Allowed: {sorted(ALLOWED_ORDER_SIDES)}")
+    return sym_up, side_up
+
 
 class ExchangeAdapter(ABC):
     """Abstract base interface for spot rebalancing exchange adapters."""
@@ -69,13 +82,14 @@ class PaperExchangeAdapter(ExchangeAdapter):
         quote_amount_usd: float,
         reference_price: float,
     ) -> Dict[str, Any]:
+        sym_up, side_up = _validate_order_params(symbol, side)
         qty = quote_amount_usd / reference_price if reference_price > 0 else 0.0
         return {
             "ok": True,
             "exchange": self.name,
             "dry_run": True,
-            "symbol": symbol,
-            "side": side.upper(),
+            "symbol": sym_up,
+            "side": side_up,
             "filled_qty": round(qty, 8),
             "avg_price": round(reference_price, 4),
             "quote_amount": round(quote_amount_usd, 2),
@@ -148,11 +162,11 @@ class BitkubAdapter(ExchangeAdapter):
         quote_amount_usd: float,
         reference_price: float,
     ) -> Dict[str, Any]:
-        side_up = side.upper()
+        sym_up, side_up = _validate_order_params(symbol, side)
         path = "/api/v3/market/place-bid" if side_up == "BUY" else "/api/v3/market/place-ask"
         amount_thb = round(quote_amount_usd * self.usd_thb_rate, 2)
         payload = {
-            "sym": f"THB_{symbol.upper()}",
+            "sym": f"THB_{sym_up}",
             "amt": amount_thb if side_up == "BUY" else round(quote_amount_usd / max(reference_price, 1e-9), 8),
             "rat": 0,
             "typ": "market",
@@ -231,10 +245,11 @@ class BinanceAdapter(ExchangeAdapter):
         quote_amount_usd: float,
         reference_price: float,
     ) -> Dict[str, Any]:
+        sym_up, side_up = _validate_order_params(symbol, side)
         endpoint = "/api/v3/order/test" if self.dry_run else "/api/v3/order"
         params: Dict[str, Any] = {
-            "symbol": f"{symbol.upper()}USDT",
-            "side": side.upper(),
+            "symbol": f"{sym_up}USDT",
+            "side": side_up,
             "type": "MARKET",
             "quoteOrderQty": round(quote_amount_usd, 2),
             "timestamp": int(time.time() * 1000),

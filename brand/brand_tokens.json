@@ -8,7 +8,7 @@
     "tagline_th": "บอทโง่ตามชื่อช่อง แค่ขยันเฝ้าให้ 24 ชม.",
     "theme": "clean-bright-light",
     "darkModeAllowed": false,
-    "version": "2.0.0"
+    "version": "2.1.0"
   },
   "colors": {
     "canvas": {
@@ -210,6 +210,7 @@
   "assets": {
     "logoSvg": "brand/stupidbot-logo.svg",
     "logoPng": "brand/stupidbot-logo.png",
+    "logoIco": "brand/stupidbot-logo.ico",
     "logoHorizontalSvg": "brand/logo-horizontal.svg",
     "faviconSvg": "brand/favicon.svg",
     "watermarkPng": "brand/watermark-top-right.png",
